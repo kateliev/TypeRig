@@ -173,7 +173,14 @@ class TRContourCopy(QtGui.QWidget):
 		box_contour_copy = QtGui.QGroupBox()
 		box_contour_copy.setObjectName('box_group')
 		
-		lay_contour_copy = TRFlowLayout(spacing=7)
+		lay_contour_copy = TRFlowLayout(spacing=7)	# Row 1: copy / paste actions
+		lay_contour_opt = TRFlowLayout(spacing=7)	# Row 2: paste option toggles
+
+		# - Two rows, spaced like the wrapped lines of one TRFlowLayout: no margins
+		# (TRFlowLayout has none, the box style pads) and the same line gap.
+		lay_contour_box = QtGui.QVBoxLayout()
+		lay_contour_box.setContentsMargins(0, 0, 0, 0)
+		lay_contour_box.setSpacing(7 + self.style().layoutSpacing(QtGui.QSizePolicy.PushButton, QtGui.QSizePolicy.PushButton, QtCore.Qt.Vertical))
 
 		tooltip_button = "Copy selected contours to bank"
 		self.btn_copy_contour = CustomPushButton("clipboard_copy", tooltip=tooltip_button, obj_name='btn_panel')
@@ -202,26 +209,28 @@ class TRContourCopy(QtGui.QWidget):
 
 		tooltip_button =  "Auto close traced contour"
 		self.opt_trace_close = CustomPushButton("contour_close", checkable=True, checked=True, tooltip=tooltip_button, obj_name='btn_panel_opt')
-		lay_contour_copy.addWidget(self.opt_trace_close)
+		lay_contour_opt.addWidget(self.opt_trace_close)
 
 		tooltip_button =  "Round coordinates"
 		self.opt_round = CustomPushButton("node_round", checkable=True, checked=False, tooltip=tooltip_button, obj_name='btn_panel_opt')
-		lay_contour_copy.addWidget(self.opt_round)
+		lay_contour_opt.addWidget(self.opt_round)
 
 		tooltip_button =  "Use Delta Machine to fit pasted contours into selected shape bounds"
 		self.opt_delta_machine = CustomPushButton("delta_machine", checkable=True, checked=False, tooltip=tooltip_button, obj_name='btn_panel_opt')
-		lay_contour_copy.addWidget(self.opt_delta_machine)
+		lay_contour_opt.addWidget(self.opt_delta_machine)
 
 		tooltip_button =  "Scale/Fit: unconstrained affine fit of pasted contours into selected shape bounds (no delta compensation)"
 		self.opt_scale_fit = CustomPushButton("node_target_expand", checkable=True, checked=False, tooltip=tooltip_button, obj_name='btn_panel_opt')
-		lay_contour_copy.addWidget(self.opt_scale_fit)
+		lay_contour_opt.addWidget(self.opt_scale_fit)
 
 		tooltip_button =  "Replace mode: < Paste contours > replaces the selected contours.\nThe selected clipboard contours are placed as a whole (Delta / Scale/Fit / align),\nmatched one to one with the selected contours (position, size, nesting)\nand written over them in place: same order, direction and nearest start.\nBad matches are skipped."
 		self.opt_replace = CustomPushButton("select_swap", checkable=True, checked=False, tooltip=tooltip_button, obj_name='btn_panel_opt')
-		lay_contour_copy.addWidget(self.opt_replace)
+		lay_contour_opt.addWidget(self.opt_replace)
 
 
-		box_contour_copy.setLayout(lay_contour_copy)
+		lay_contour_box.addLayout(lay_contour_copy)
+		lay_contour_box.addLayout(lay_contour_opt)
+		box_contour_copy.setLayout(lay_contour_box)
 		lay_main.addWidget(box_contour_copy)
 
 		# -- Copy/Inject nodes
