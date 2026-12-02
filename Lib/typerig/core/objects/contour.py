@@ -32,6 +32,9 @@ from typerig.core.objects.node import Node, DirectionalNode, node_types
 # - Init -------------------------------
 __version__ = '0.9.0'
 
+# 3-point Gauss-Legendre on [0, 1]: exact for polynomials up to degree 5
+_GL3 = ((0.5 - math.sqrt(15.)/10., 5./18.), (0.5, 8./18.), (0.5 + math.sqrt(15.)/10., 5./18.))
+
 # - Classes -----------------------------
 CONTOUR_KIND_BEZIER = 'bezier'
 CONTOUR_KIND_HOBBY = 'hobby'
@@ -330,12 +333,46 @@ class Contour(Container, XMLSerializable):
 			return self._get_knot_area() > 0
 		return self.get_on_area() > 0
 
+	def _exact_area(self):
+		'''Closed-form signed area (Green's theorem) of a closed contour of
+		lines and cubics, or None where it does not apply (open, Hobby,
+		quadratic). For a cubic, x*y' - y*x' is a degree-5 polynomial, so
+		3-point Gauss-Legendre is exact. Much faster than sampling.'''
+		if not self.closed or self.is_hobby or self.has_quadratic or len(self.data) < 3:
+			return None
+
+		area = 0.
+		for seg in self.get_segments(get_point=True):
+			if len(seg) == 2:
+				area += seg[0].x * seg[1].y - seg[1].x * seg[0].y
+
+			elif len(seg) == 4:
+				(x0, y0), (x1, y1), (x2, y2), (x3, y3) = [(p.x, p.y) for p in seg]
+				for t, w in _GL3:
+					mt = 1. - t
+					b0, b1, b2, b3 = mt*mt*mt, 3.*mt*mt*t, 3.*mt*t*t, t*t*t
+					d0, d1, d2 = 3.*mt*mt, 6.*mt*t, 3.*t*t
+					x = b0*x0 + b1*x1 + b2*x2 + b3*x3
+					y = b0*y0 + b1*y1 + b2*y2 + b3*y3
+					dx = d0*(x1 - x0) + d1*(x2 - x1) + d2*(x3 - x2)
+					dy = d0*(y1 - y0) + d1*(y2 - y1) + d2*(y3 - y2)
+					area += w * (x*dy - y*dx)
+			else:
+				return None
+
+		return area * 0.5
+
 	def get_signed_area(self, mode='on'):
 		'''Signed shoelace area. Positive = CCW (y-up).
 		mode: 'on' (on-curve polygon), 'sampled' (curve-accurate, 100 steps/segment),
+		'exact' (closed form for lines and cubics; falls back to 'sampled'),
 		'knots' (hobby knot positions).
 		Single shoelace core — only the point list varies with mode.
 		'''
+		if mode == 'exact':
+			area = self._exact_area()
+			return area if area is not None else self.get_signed_area('sampled')
+
 		if mode == 'sampled':
 			pts = self.sample(steps_per_segment=100)
 		elif mode == 'knots':

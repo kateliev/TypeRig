@@ -39,7 +39,7 @@ from typerig.core.objects.layer import Layer
 from typerig.core.objects.shape import Shape
 from typerig.core.objects.contour import Contour
 from typerig.core.objects.node import Node
-from typerig.core.algo.contour_replace import plan_contour_replace, apply_replace_step
+from typerig.core.algo.contour_replace import plan_contour_replace, apply_replace_step, contour_structure
 
 from typerig.core.base.message import *
 from typerig.proxy.fl.actions.contour import TRContourActionCollector
@@ -55,7 +55,7 @@ global pLayers
 global pMode
 pLayers = (True, True, False, False)
 pMode = 0
-app_name, app_version = 'TypeRig | Contour', '4.5'
+app_name, app_version = 'TypeRig | Contour', '4.6'
 
 fileFormats = 'TypeRig XML data (*.xml);;'
 delta_app_id_key = 'com.typerig.delta.machine.axissetup'
@@ -819,14 +819,38 @@ class TRContourCopy(QtGui.QWidget):
 		active_name = wGlyph.activeLayer().name
 		ref_name = active_name if active_name in placed else list(placed.keys())[0]
 
+		# - Masters that are not replaced (active-layer or selected-layers mode,
+		# - or a layer that was skipped). To keep them compatible, every new
+		# - contour must have the node structure of its target there.
+		untouched = [layer.name for layer in wGlyph.masters() if layer.name not in placed]
+		required = None
+
+		if len(untouched):
+			keep_name = untouched[0]
+			keep_contours = wGlyph.contours(keep_name)
+
+			if len(keep_contours) <= max(target_cids):
+				output(3, app_name, '< Replace > skipped: master "{}" has fewer contours than the selection.'.format(keep_name))
+				return
+
+			required = [contour_structure(flNodes_to_trContour(keep_contours[cid].nodes(), True)) for cid in target_cids]
+
+			for other_name in untouched[1:]:
+				other_contours = wGlyph.contours(other_name)
+				if len(other_contours) <= max(target_cids) or [contour_structure(flNodes_to_trContour(other_contours[cid].nodes(), True)) for cid in target_cids] != required:
+					output(3, app_name, '< Replace > masters "{}" and "{}" already differ at the selection; keeping "{}" compatible.'.format(keep_name, other_name, keep_name))
+
 		try:
-			steps, rejected = plan_contour_replace(layer_targets(ref_name), placed[ref_name].contours)
+			steps, rejected = plan_contour_replace(layer_targets(ref_name), placed[ref_name].contours, required=required)
 		except ValueError as error:
 			output(3, app_name, '< Replace > skipped: contours do not match. {}'.format(error))
 			return
 
-		for t_idx, s_idx, cost in rejected:
-			output(3, app_name, '< Replace > bad match skipped: selected contour {} with clipboard contour {} (cost {:.2f}).'.format(target_cids[t_idx], s_idx, cost))
+		for t_idx, s_idx, cost, reason in rejected:
+			if reason == 'structure':
+				output(3, app_name, '< Replace > skipped selected contour {}: clipboard contour {} has other nodes than master "{}"; it would break compatibility.'.format(target_cids[t_idx], s_idx, untouched[0]))
+			else:
+				output(3, app_name, '< Replace > bad match skipped: selected contour {} with clipboard contour {} (cost {:.2f}).'.format(target_cids[t_idx], s_idx, cost))
 
 		if not len(steps): return
 
@@ -854,6 +878,13 @@ class TRContourCopy(QtGui.QWidget):
 			TRNodeActionCollector.node_round(pMode, pLayers, True, True)
 
 		wGlyph.updateObject(wGlyph.fl, 'Replace contours; Glyph: %s; Layers: %s' %(wGlyph.name, '; '.join(placed.keys())))
+
+		# - Final check against the masters that were not replaced
+		if len(untouched):
+			keep_layer = wGlyph.layer(untouched[0])
+			broken = [layer_name for layer_name in placed.keys() if not wGlyph.layer(layer_name).isCompatible(keep_layer, True)]
+			if len(broken):
+				output(3, app_name, '< Replace > layers not compatible with "{}" after replace: {}.'.format(untouched[0], '; '.join(broken)))
 
 	def paste_contour(self):
 		'''Paste whole contours from clipboard.'''

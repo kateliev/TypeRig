@@ -1127,7 +1127,7 @@ def _order_signature(contour, glyph_bbox, glyph_area, depth):
 	rel_cx = (cx - glyph_bbox.x) / gw
 	rel_cy = (cy - glyph_bbox.y) / gh
 
-	area = abs(contour.signed_area)
+	area = abs(contour.get_signed_area('exact'))	# closed form: sampling was the bottleneck
 	rel_area = area / max(glyph_area, 1.0)
 
 	# Log aspect ratio: symmetric in w/h and h/w. Zero when square.
@@ -1191,7 +1191,7 @@ def _glyph_bbox(contours):
 
 
 def _glyph_area(contours):
-	return sum(abs(c.signed_area) for c in contours)
+	return sum(abs(c.get_signed_area('exact')) for c in contours)
 
 
 def _as_contour_list(obj):

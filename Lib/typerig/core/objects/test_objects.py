@@ -374,6 +374,22 @@ sq_curve = Contour([
 	Node(100.,100.,type='on'), Node(0.,100.,type='on')], closed=True)
 check('on mode ignores far BCPs', close(sq_curve.get_signed_area('on'), 100.*100.))
 
+# 'exact' mode: closed form for lines and cubics, same as sampled (within
+# sampling error), and a fallback where it does not apply
+check('exact CCW square == +1', close(c_ccw.get_signed_area('exact'), 1.0))
+check('exact CW square == -1', close(c_cw.get_signed_area('exact'), -1.0))
+for label, nodes in (('frame', src_frame), ('circle', src_circle_ccw), ('far BCPs', sq_curve.nodes)):
+	cc = Contour([Node(n.x, n.y, type=n.type) for n in nodes], closed=True)
+	ex, sa = cc.get_signed_area('exact'), cc.get_signed_area('sampled')
+	check('exact == sampled ({})'.format(label), abs(ex - sa) <= 1e-3 * abs(sa))
+# Line base + one cubic (1,0)-(1,1)-(0,1)-(0,0) back: x = 1 - 3t^2 + 2t^3,
+# y = 3t(1 - t); Green's integral by hand gives exactly 3/5.
+bulge = Contour([Node(0.,0.,type='on'), Node(1.,0.,type='on'),
+	Node(1.,1.,type='curve'), Node(0.,1.,type='curve')], closed=True)
+check('exact cubic bulge == 3/5', close(bulge.get_signed_area('exact'), 0.6))
+check('exact open contour falls back', close(Contour([n.clone() for n in unit_ccw], closed=False).get_signed_area('exact'),
+	Contour([n.clone() for n in unit_ccw], closed=False).get_signed_area('sampled')))
+
 # poly_area_signed in func/geometry
 check('poly_area_signed CCW', poly_area_signed([(0,0),(1,0),(1,1),(0,1)]) == 0.5 + 0.5)
 check('poly_area_signed CW', poly_area_signed([(0,0),(0,1),(1,1),(1,0)]) == -1.0)
