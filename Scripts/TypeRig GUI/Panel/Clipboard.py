@@ -39,6 +39,7 @@ from typerig.core.objects.layer import Layer
 from typerig.core.objects.shape import Shape
 from typerig.core.objects.contour import Contour
 from typerig.core.objects.node import Node
+from typerig.core.algo.contour_replace import plan_contour_replace, apply_replace_step
 
 from typerig.core.base.message import *
 from typerig.proxy.fl.actions.contour import TRContourActionCollector
@@ -54,7 +55,7 @@ global pLayers
 global pMode
 pLayers = (True, True, False, False)
 pMode = 0
-app_name, app_version = 'TypeRig | Contour', '4.4'
+app_name, app_version = 'TypeRig | Contour', '4.5'
 
 fileFormats = 'TypeRig XML data (*.xml);;'
 delta_app_id_key = 'com.typerig.delta.machine.axissetup'
@@ -179,7 +180,7 @@ class TRContourCopy(QtGui.QWidget):
 		lay_contour_copy.addWidget(self.btn_copy_contour)
 		self.btn_copy_contour.clicked.connect(self.copy_contour)
 
-		tooltip_button = "Paste selected contours from bank\nALT + Click: Paste to mask\nShift + Click: Paste to new shape"
+		tooltip_button = "Paste selected contours from bank\nALT + Click: Paste to mask\nShift + Click: Paste to new shape\nReplace mode on: replace the selected contours"
 		self.btn_paste_contour = CustomPushButton("clipboard_paste", tooltip=tooltip_button, obj_name='btn_panel')
 		lay_contour_copy.addWidget(self.btn_paste_contour)
 		self.btn_paste_contour.clicked.connect(lambda: self.paste_contour())
@@ -215,6 +216,9 @@ class TRContourCopy(QtGui.QWidget):
 		self.opt_scale_fit = CustomPushButton("node_target_expand", checkable=True, checked=False, tooltip=tooltip_button, obj_name='btn_panel_opt')
 		lay_contour_copy.addWidget(self.opt_scale_fit)
 
+		tooltip_button =  "Replace mode: < Paste contours > replaces the selected contours.\nThe selected clipboard contours are placed as a whole (Delta / Scale/Fit / align),\nmatched one to one with the selected contours (position, size, nesting)\nand written over them in place: same order, direction and nearest start.\nBad matches are skipped."
+		self.opt_replace = CustomPushButton("select_swap", checkable=True, checked=False, tooltip=tooltip_button, obj_name='btn_panel_opt')
+		lay_contour_copy.addWidget(self.opt_replace)
 
 
 		box_contour_copy.setLayout(lay_contour_copy)
@@ -680,8 +684,182 @@ class TRContourCopy(QtGui.QWidget):
 			if self.opt_round.isChecked():
 				TRNodeActionCollector.node_round(pMode, pLayers, True, True)
 	
+	def __place_layer(self, tr_layer, current_bounds, delta_args, do_scale_fit):
+		'''Place one clipboard layer (all its contours as a whole) for pasting.
+		delta_args: (virtual_axis, axis_data, target_data) for Delta Machine, or None.
+		- Delta Machine: fit into current_bounds with the virtual axis;
+		- Scale/Fit: affine fit into current_bounds;
+		- neither: keep size; align to current_bounds if there is a selection.
+		Flip and align options apply in all three modes.
+		Returns a new layer, or None if this layer must be skipped.'''
+		align_origin = _ALIGN_STATE_TO_ORIGIN.get(self.node_align_state, TransformOrigin.CENTER)
+		flip_h = self.chk_paste_flip_h.isChecked()
+		flip_v = self.chk_paste_flip_v.isChecked()
+
+		if delta_args is not None:
+			virtual_axis, axis_data, target_data = delta_args
+
+			if current_bounds is None:
+				output(3, app_name, '< Delta Machine > skipped for layer "{}" — no target selection.'.format(tr_layer.name))
+				return None
+
+			print(f'{app_name}: Working in < Delta Machine > mode')
+
+			if tr_layer.name in axis_data:
+				tr_layer.stems = (axis_data[tr_layer.name])
+			elif tr_layer.name in target_data:
+				tr_layer.stems = (target_data[tr_layer.name])
+			else:
+				output(3, app_name, '< Delta Machine > skipped for layer "{}" — no stem information provided.'.format(tr_layer.name))
+				return None
+
+			process_layer = tr_layer.scale_with_axis(virtual_axis, current_bounds.width, current_bounds.height, transform_origin=TransformOrigin.CENTER)
+			_apply_flip_inplace(process_layer, flip_h, flip_v)
+			_align_layer_to_bounds(process_layer, current_bounds, align_origin)
+
+		elif do_scale_fit:
+			if current_bounds is None:
+				output(3, app_name, '< Scale/Fit > skipped for layer "{}" — no target selection.'.format(tr_layer.name))
+				return None
+
+			print(f'{app_name}: Working in < Scale/Fit > mode')
+			process_layer = tr_layer.clone()
+			_scale_fit_layer_inplace(process_layer, current_bounds, flip_h, flip_v)
+			_align_layer_to_bounds(process_layer, current_bounds, align_origin)
+
+		else:
+			# - Plain paste: no fitting. Flip in place; if there is a
+			# - selection, align to it with the chosen align option.
+			process_layer = tr_layer.clone()
+			_apply_flip_inplace(process_layer, flip_h, flip_v)
+
+			if current_bounds is not None:
+				_align_layer_to_bounds(process_layer, current_bounds, align_origin)
+
+		return process_layer
+
+	def __combine_items(self, gallery_selection):
+		'''All selected clipboard items as one group: a Glyph with one layer
+		per layer name that every item has. Partial paths are left out.'''
+		items = []
+		for clipboard_item in gallery_selection:
+			if clipboard_item.data(QtCore.Qt.UserRole + 1001):
+				output(3, app_name, '< Partial path > not suitable for < Replace > operation!')
+				continue
+			items.append(self.contour_clipboard[clipboard_item.data(QtCore.Qt.UserRole + 1000)])
+
+		if not len(items): return None
+		if len(items) == 1: return items[0]
+
+		combined = Glyph(name=' + '.join(item.name for item in items))
+		for tr_layer in items[0].layers:
+			if any(item.layer(tr_layer.name) is None for item in items[1:]): continue
+			# - Rebuild from plain nodes: clone() deep-copies the parent item too
+			contours = [Contour([Node(node.x, node.y, type=node.type, smooth=node.smooth) for node in contour.nodes], closed=contour.closed, proxy=False)
+						for item in items for contour in item.layer(tr_layer.name).contours]
+			new_layer = Layer(name=tr_layer.name)
+			new_layer.append(Shape(contours))
+			combined.append(new_layer)
+
+		return combined
+
+	def replace_contours(self):
+		'''< Replace mode >: replace the selected contours with the selected
+		clipboard contours. The clipboard group is placed as a whole (Delta,
+		Scale/Fit or align), then each clipboard contour is matched to one
+		selected contour and written over it in place. Contour order stays
+		the same, so the layers stay compatible when all masters are done.
+		Pairing, direction and start are decided on one layer and used on all.'''
+		do_delta = self.opt_delta_machine.isChecked()
+		do_scale_fit = self.opt_scale_fit.isChecked() and not do_delta
+
+		wGlyph = eGlyph()
+		wLayers = wGlyph._prepareLayers(pLayers)
+		gallery_selection = [self.lst_contours.model().itemFromIndex(qidx) for qidx in self.lst_contours.selectedIndexes()]
+		if not len(gallery_selection): return
+
+		# - Targets: whole selected contours, by index (the same on every layer)
+		current_contours = wGlyph.contours()
+		target_cids = sorted(set(cid for cid, nid in wGlyph.selectedAtContours()))
+
+		if not len(target_cids) or any(not current_contours[cid].isAllNodesSelected() for cid in target_cids):
+			output(3, app_name, '< Replace > needs whole contours selected.')
+			return
+
+		# - Source: all selected items as one group
+		src_glyph = self.__combine_items(gallery_selection)
+		if src_glyph is None: return
+
+		paste_layers = self.__paste_layers(src_glyph, wLayers)
+		if not len(paste_layers):
+			output(3, app_name, 'Nothing replaced: the items have none of the chosen layers ({}).'.format('; '.join(wLayers)))
+			return
+
+		target_bounds = self.__collect_target_bounds(wGlyph, [tr_layer.name for tr_layer in paste_layers])
+
+		delta_args = None
+		if do_delta:
+			virtual_axis, axis_data, target_data = self.__prep_delta_parameters(src_glyph)
+			if virtual_axis is not None: delta_args = (virtual_axis, axis_data, target_data)
+
+		# - Place the group on every layer
+		placed = OrderedDict()
+		for tr_layer in paste_layers:
+			process_layer = self.__place_layer(tr_layer, target_bounds.get(tr_layer.name), delta_args, do_scale_fit)
+			if process_layer is not None:
+				placed[tr_layer.name] = process_layer
+
+		if not len(placed): return
+
+		# - Plan once, on the active layer if possible
+		def layer_targets(layer_name):
+			layer_contours = wGlyph.contours(layer_name)
+			return [flNodes_to_trContour(layer_contours[cid].nodes(), True) for cid in target_cids]
+
+		active_name = wGlyph.activeLayer().name
+		ref_name = active_name if active_name in placed else list(placed.keys())[0]
+
+		try:
+			steps, rejected = plan_contour_replace(layer_targets(ref_name), placed[ref_name].contours)
+		except ValueError as error:
+			output(3, app_name, '< Replace > skipped: contours do not match. {}'.format(error))
+			return
+
+		for t_idx, s_idx, cost in rejected:
+			output(3, app_name, '< Replace > bad match skipped: selected contour {} with clipboard contour {} (cost {:.2f}).'.format(target_cids[t_idx], s_idx, cost))
+
+		if not len(steps): return
+
+		# - Other layers should pair the same way. Warn if they do not.
+		ref_pairs = set((step.target, step.source) for step in steps)
+		for layer_name, process_layer in placed.items():
+			if layer_name == ref_name: continue
+			try:
+				other_steps, _ = plan_contour_replace(layer_targets(layer_name), process_layer.contours, max_cost=float('inf'))
+				if not ref_pairs.issubset(set((step.target, step.source) for step in other_steps)):
+					output(3, app_name, '< Replace > layer "{}" would pair differently; using the pairing of "{}".'.format(layer_name, ref_name))
+			except ValueError:
+				output(3, app_name, '< Replace > layer "{}" does not match on its own; using the pairing of "{}".'.format(layer_name, ref_name))
+
+		# - Replace in place
+		for layer_name, process_layer in placed.items():
+			layer_contours = wGlyph.contours(layer_name)
+			source_contours = process_layer.contours
+
+			for step in steps:
+				new_contour = apply_replace_step(source_contours[step.source], step)
+				layer_contours[target_cids[step.target]].assign(trNodes_to_flContour(new_contour.nodes, is_closed=True))
+
+		if self.opt_round.isChecked():
+			TRNodeActionCollector.node_round(pMode, pLayers, True, True)
+
+		wGlyph.updateObject(wGlyph.fl, 'Replace contours; Glyph: %s; Layers: %s' %(wGlyph.name, '; '.join(placed.keys())))
+
 	def paste_contour(self):
 		'''Paste whole contours from clipboard.'''
+		if self.opt_replace.isChecked():
+			return self.replace_contours()
+
 		# - Init
 		modifiers = QtGui.QApplication.keyboardModifiers()
 		do_delta = self.opt_delta_machine.isChecked()
@@ -693,11 +871,6 @@ class TRContourCopy(QtGui.QWidget):
 		gallery_selection = [self.lst_contours.model().itemFromIndex(qidx) for qidx in self.lst_contours.selectedIndexes()]
 		selection_tuples = wGlyph.selectedAtShapes()
 		selected_shape_index = selection_tuples[0][0] if len(selection_tuples) else 0
-
-		# - Resolve alignment from button group + flips
-		align_origin = _ALIGN_STATE_TO_ORIGIN.get(self.node_align_state, TransformOrigin.CENTER)
-		flip_h = self.chk_paste_flip_h.isChecked()
-		flip_v = self.chk_paste_flip_v.isChecked()
 
 		# - Selection bounds per layer. Collected once, before any contour
 		# - is added, so that later items see the same target.
@@ -736,45 +909,9 @@ class TRContourCopy(QtGui.QWidget):
 
 					if work_layer is not None:
 						fl_contours = []
-						current_bounds = target_bounds.get(tr_layer.name)
-
-						if item_delta:
-							if current_bounds is None:
-								output(3, app_name, '< Delta Machine > skipped for layer "{}" — no target selection.'.format(tr_layer.name))
-								continue
-
-							print(f'{app_name}: Working in < Delta Machine > mode')
-							
-							if tr_layer.name in axis_data:
-								tr_layer.stems = (axis_data[tr_layer.name])
-							elif tr_layer.name in target_data:
-								tr_layer.stems = (target_data[tr_layer.name])
-							else:
-								output(3, app_name, '< Delta Machine > skipped for layer "{}" — no stem information provided.'.format(tr_layer.name))
-								continue
-
-							process_layer = tr_layer.scale_with_axis(virtual_axis, current_bounds.width, current_bounds.height, transform_origin=TransformOrigin.CENTER)
-							_apply_flip_inplace(process_layer, flip_h, flip_v)
-							_align_layer_to_bounds(process_layer, current_bounds, align_origin)
-
-						elif do_scale_fit:
-							if current_bounds is None:
-								output(3, app_name, '< Scale/Fit > skipped for layer "{}" — no target selection.'.format(tr_layer.name))
-								continue
-
-							print(f'{app_name}: Working in < Scale/Fit > mode')
-							process_layer = tr_layer.clone()
-							_scale_fit_layer_inplace(process_layer, current_bounds, flip_h, flip_v)
-							_align_layer_to_bounds(process_layer, current_bounds, align_origin)
-
-						else:
-							# - Plain paste: no fitting. Flip in place; if there is a
-							# - selection, align to it with the chosen align option.
-							process_layer = tr_layer.clone()
-							_apply_flip_inplace(process_layer, flip_h, flip_v)
-
-							if current_bounds is not None:
-								_align_layer_to_bounds(process_layer, current_bounds, align_origin)
+						delta_args = (virtual_axis, axis_data, target_data) if item_delta else None
+						process_layer = self.__place_layer(tr_layer, target_bounds.get(tr_layer.name), delta_args, do_scale_fit)
+						if process_layer is None: continue
 
 						for tr_shape in process_layer.shapes:
 							for tr_contour in tr_shape.contours:
