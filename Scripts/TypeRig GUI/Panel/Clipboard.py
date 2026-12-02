@@ -54,7 +54,7 @@ global pLayers
 global pMode
 pLayers = (True, True, False, False)
 pMode = 0
-app_name, app_version = 'TypeRig | Contour', '4.3'
+app_name, app_version = 'TypeRig | Contour', '4.4'
 
 fileFormats = 'TypeRig XML data (*.xml);;'
 delta_app_id_key = 'com.typerig.delta.machine.axissetup'
@@ -325,7 +325,7 @@ class TRContourCopy(QtGui.QWidget):
 	def __set_align_state(self, align_state):
 		self.node_align_state = align_state
 
-	def __prep_delta_parameters(self, tr_glyph, wGlyph, wLayers):
+	def __prep_delta_parameters(self, tr_glyph):
 		# -- Look for Delta Machine Axis data in font's lib
 		# NOTE: Build the virtual axis strictly from the 'Virtual Axis' group
 		# (the masters that define the interpolation basis) and preserve their
@@ -355,23 +355,25 @@ class TRContourCopy(QtGui.QWidget):
 		# -- well-formed axis even if the user reordered rows in the tree.
 		axis_data = OrderedDict(sorted(axis_data.items(), key=lambda kv: kv[1][0]))
 
+		# -- The axis is built from the clipboard item, so every axis master
+		# -- must have been lifted. Pasting can still go to fewer layers.
+		missing = [layer_name for layer_name in axis_data.keys() if tr_glyph.layer(layer_name) is None]
+		if len(missing):
+			output(3, app_name, '< Delta Machine > needs the item lifted in all axis masters. Missing: {}.'.format('; '.join(missing)))
+			return None, axis_data, target_data
+
 		# -- Prepare virtual axis
 		for layer_name, stems in axis_data.items():
 			tr_glyph.layer(layer_name).stems = stems
 
 		virtual_axis = tr_glyph.virtual_axis(list(axis_data.keys()))
-		target_bounds = {}
 
-		for layer_name in wLayers:
-			layer_selection = wGlyph.selectedNodes(layer_name)
-			
-			if len(layer_selection):
-				selection_container = eNodesContainer(layer_selection)
-				target_bounds[layer_name] = selection_container.bounds
-			else:
-				target_bounds[layer_name] = None
+		return virtual_axis, axis_data, target_data
 
-		return virtual_axis, target_bounds, axis_data, target_data
+	def __paste_layers(self, tr_glyph, wLayers):
+		'''Clipboard layers limited to the layers chosen in the masthead.
+		An item lifted in all masters can be pasted to one or a few layers.'''
+		return [tr_layer for tr_layer in tr_glyph.layers if tr_layer.name in wLayers]
 
 	def __collect_target_bounds(self, wGlyph, wLayers):
 		'''Collect per-layer bounds of the active glyph's node selection.
@@ -638,12 +640,13 @@ class TRContourCopy(QtGui.QWidget):
 
 			# - Paste with Delta Machine enabled
 			if do_delta:
-				virtual_axis, target_bounds, axis_data, target_data = self.__prep_delta_parameters(tr_glyph, wGlyph, wLayers)
+				virtual_axis, axis_data, target_data = self.__prep_delta_parameters(tr_glyph)
+				target_bounds = self.__collect_target_bounds(wGlyph, wLayers)
 				if virtual_axis is None: do_delta = False
-				
-			# - Paste
+
+			# - Paste: only to the layers chosen in the masthead
 			paste_data = {}
-			for tr_layer in tr_glyph.layers:
+			for tr_layer in self.__paste_layers(tr_glyph, wLayers):
 				# - Paste with Delta Machine enabled
 				if do_delta:
 					current_bounds = target_bounds.get(tr_layer.name)
@@ -667,6 +670,10 @@ class TRContourCopy(QtGui.QWidget):
 
 				fl_contour = trNodes_to_flContour(process_layer.nodes, is_closed=False)
 				paste_data[tr_layer.name] = eNodesContainer(fl_contour.nodes())
+
+			if not len(paste_data):
+				output(3, app_name, 'Nothing to paste: the item has none of the chosen layers ({}).'.format('; '.join(wLayers)))
+				return
 
 			TRNodeActionCollector.nodes_paste(wGlyph, list(paste_data.keys()), paste_data, self.node_align_state, (self.chk_paste_flip_h.isChecked(), self.chk_paste_flip_v.isChecked(), False, False, overwrite, False))
 			
@@ -692,32 +699,33 @@ class TRContourCopy(QtGui.QWidget):
 		flip_h = self.chk_paste_flip_h.isChecked()
 		flip_v = self.chk_paste_flip_v.isChecked()
 
+		# - Selection bounds per layer. Collected once, before any contour
+		# - is added, so that later items see the same target.
+		target_bounds = self.__collect_target_bounds(wGlyph, wLayers)
+
 		# - Process
 		if len(gallery_selection):
+			pasted_layers = set()
+
 			for clipboard_item in gallery_selection:
 				paste_uid = clipboard_item.data(QtCore.Qt.UserRole + 1000)
 				is_partial = clipboard_item.data(QtCore.Qt.UserRole + 1001)
 				tr_glyph = self.contour_clipboard[paste_uid]
 
-				# - Prep parameters (target_bounds + optional virtual axis)
-				virtual_axis = axis_data = None
-				target_bounds = None
-
-				if do_delta:
-					virtual_axis, target_bounds, axis_data, target_data = self.__prep_delta_parameters(tr_glyph, wGlyph, wLayers)
-					print(f'Virtual Axis: {virtual_axis}')
-					print(f'Axis data: {axis_data}')
-
-					if virtual_axis is None: do_delta = False
-
-				if do_scale_fit:
-					target_bounds = self.__collect_target_bounds(wGlyph, wLayers)
-
 				if is_partial:
 					output(3, app_name, '< Partial path > not suitable for < Paste contours > operation!')
 					continue
 
-				for tr_layer in tr_glyph.layers:
+				# - Prep virtual axis (per item: the axis is built from the item)
+				item_delta = do_delta
+				virtual_axis = axis_data = target_data = None
+
+				if item_delta:
+					virtual_axis, axis_data, target_data = self.__prep_delta_parameters(tr_glyph)
+					if virtual_axis is None: item_delta = False
+
+				# - Only the layers chosen in the masthead
+				for tr_layer in self.__paste_layers(tr_glyph, wLayers):
 					layer_name = tr_layer.name
 
 					work_layer = wGlyph.layer(layer_name) # Get destination layer or mask
@@ -728,10 +736,9 @@ class TRContourCopy(QtGui.QWidget):
 
 					if work_layer is not None:
 						fl_contours = []
+						current_bounds = target_bounds.get(tr_layer.name)
 
-						if do_delta:
-							current_bounds = target_bounds.get(tr_layer.name)
-							print(f'Layer: {layer_name}; Current bounds: {current_bounds}')
+						if item_delta:
 							if current_bounds is None:
 								output(3, app_name, '< Delta Machine > skipped for layer "{}" — no target selection.'.format(tr_layer.name))
 								continue
@@ -751,7 +758,6 @@ class TRContourCopy(QtGui.QWidget):
 							_align_layer_to_bounds(process_layer, current_bounds, align_origin)
 
 						elif do_scale_fit:
-							current_bounds = target_bounds.get(tr_layer.name) if target_bounds else None
 							if current_bounds is None:
 								output(3, app_name, '< Scale/Fit > skipped for layer "{}" — no target selection.'.format(tr_layer.name))
 								continue
@@ -760,8 +766,15 @@ class TRContourCopy(QtGui.QWidget):
 							process_layer = tr_layer.clone()
 							_scale_fit_layer_inplace(process_layer, current_bounds, flip_h, flip_v)
 							_align_layer_to_bounds(process_layer, current_bounds, align_origin)
+
 						else:
-							process_layer = tr_layer
+							# - Plain paste: no fitting. Flip in place; if there is a
+							# - selection, align to it with the chosen align option.
+							process_layer = tr_layer.clone()
+							_apply_flip_inplace(process_layer, flip_h, flip_v)
+
+							if current_bounds is not None:
+								_align_layer_to_bounds(process_layer, current_bounds, align_origin)
 
 						for tr_shape in process_layer.shapes:
 							for tr_contour in tr_shape.contours:
@@ -771,15 +784,20 @@ class TRContourCopy(QtGui.QWidget):
 						if modifiers == QtCore.Qt.ShiftModifier or len(wGlyph.shapes(layer_name)) == 0:
 							selected_shape = fl6.flShape()
 							work_layer.addShape(selected_shape)
-						else:	
+						else:
 							selected_shape = wGlyph.shapes(layer_name)[selected_shape_index]
 
 						selected_shape.addContours(fl_contours, True)
-			
+						pasted_layers.add(layer_name)
+
+			if not len(pasted_layers):
+				output(3, app_name, 'Nothing pasted: no item has any of the chosen layers ({}).'.format('; '.join(wLayers)))
+				return
+
 			if self.opt_round.isChecked():
 				TRNodeActionCollector.node_round(pMode, pLayers, True, True)
 
-			wGlyph.updateObject(wGlyph.fl, 'Paste contours; Glyph: %s; Layers: %s' %(wGlyph.name, '; '.join(wLayers)))
+			wGlyph.updateObject(wGlyph.fl, 'Paste contours; Glyph: %s; Layers: %s' %(wGlyph.name, '; '.join(sorted(pasted_layers))))
 
 	def paste_path(self):
 		'''Paste partial path (trace nodes).'''
