@@ -247,6 +247,68 @@ def get_segment_ending_at(node):
 
 	return (prev_on.fl, bcp_out.fl, bcp_in.fl, node.fl)
 
+def get_selected_cubic_segments(selection):
+	'''Cubic segments whose four nodes are ALL in the selection.
+
+	selection: list of eNode (one layer). Returns a list of 4-tuples of flNodes
+	(p0, bcp_out, bcp_in, p3) in selection order, without duplicates.
+
+	NOTE: a segment counts only when it is fully selected. Asking each selected
+	node for its segment (eNode.getSegmentNodes) also returns the segment that
+	LEAVES the last selected on-curve - i.e. an unselected curve attached to the
+	selection - and tools that took the first/last of those edited the wrong
+	pair of curves.
+	'''
+	selected_ids = set(node.fl.id for node in selection)
+	segments, seen = [], set()
+
+	for node in selection:
+		if not node.isOn:
+			continue
+
+		segment = get_segment_ending_at(node)
+
+		if segment is None or len(segment) != 4:
+			continue
+
+		key = tuple(fl_node.id for fl_node in segment)
+
+		if key in seen or not all(node_id in selected_ids for node_id in key):
+			continue
+
+		seen.add(key)
+		segments.append(segment)
+
+	return segments
+
+def group_segments_into_chains(segments):
+	'''Group segments (4-tuples of flNodes, see get_selected_cubic_segments)
+	into runs of connected segments: one segment's end on-curve is the next
+	one's start. Each chain is a list of segments in contour order.
+
+	Returns (chains, loops): loops is the number of segments that form closed
+	rings (a fully selected closed contour) and so have no chain start.
+	'''
+	by_start = {segment[0].id: segment for segment in segments}
+	end_ids = set(segment[3].id for segment in segments)
+	chains, used = [], set()
+
+	for segment in segments:
+		if segment[0].id in end_ids:
+			continue	# - Not a chain head
+
+		chain = [segment]
+		used.add(segment[0].id)
+
+		while chain[-1][3].id in by_start and chain[-1][3].id not in used:
+			next_segment = by_start[chain[-1][3].id]
+			used.add(next_segment[0].id)
+			chain.append(next_segment)
+
+		chains.append(chain)
+
+	return chains, len(segments) - len(used)
+
 def get_segment_starting_at(node):
 	'''The segment that STARTS at the given on-curve node, by walking the ring.
 
@@ -1867,15 +1929,9 @@ class TRNodeActionCollector(object):
 
 		# - Process
 		for layer, selection in selection_per_layer.items():
-			segments_set = {}
+			data = get_selected_cubic_segments(selection)
 
-			for node in selection:
-				node_segment = node.getSegmentNodes()
-				if len(node_segment) == 4:
-					unique_key = hash(tuple([node.index for node in node_segment]))
-					segments_set[unique_key] = node_segment
-
-			if len(segments_set.keys()) >= 2:
+			if len(data) == 2:
 				# In FL, layer == master name for masters.
 				snap_to = None
 				if snap_lookup:
@@ -1883,16 +1939,15 @@ class TRNodeActionCollector(object):
 					if v is not None:
 						snap_to = [float(v)]
 
-				data = list(segments_set.values())
 				# - Set curves
 				curve_A = eCurveEx(data[0])
-				curve_B = eCurveEx(data[-1])
+				curve_B = eCurveEx(data[1])
 				new_curve_A, new_curve_B = curve_A.make_collinear(
 					curve_B, mode=-1, equalize=equalize, target_width=None,
 					snap_to=snap_to, snap_tolerance=snap_tolerance, apply=True)
 				do_update = True
 			else:
-				output(1, 'Make collinear', 'Selection must be 2 curves = 8 Nodes! Current = {}'.format(len(selection)))
+				output(1, 'Make collinear', 'Selection must be exactly 2 whole curves (8 nodes)! Layer: {}; Whole curves selected = {}'.format(layer, len(data)))
 
 		if do_update:
 			glyph.updateObject(glyph.fl, '{};\tMake collinear @ {}.'.format(glyph.name, '; '.join(wLayers)))
@@ -1901,7 +1956,11 @@ class TRNodeActionCollector(object):
 	@staticmethod
 	def make_monoline(glyph:eGlyph, pLayers:tuple, preserve_taper:bool=False,
 	                  snap_lookup:dict=None, snap_tolerance:float=0.25):
-		'''Make two curves monoline (parallel offsets of a shared median skeleton).
+		'''Make the two sides of a stroke monoline (parallel offsets of a
+		shared median skeleton).
+
+		Each side is one curve or a run of connected curves; both sides need
+		the same number of curves (see CubicBezier.make_monoline_chain).
 
 		snap_lookup: optional {master_name: preset_width} dict. When set, the
 		per-layer width snaps to the master's preset within
@@ -1917,30 +1976,32 @@ class TRNodeActionCollector(object):
 
 		# - Process
 		for layer, selection in selection_per_layer.items():
-			segments_set = {}
+			# - Each side is a run of connected, fully selected curves
+			chains, loops = group_segments_into_chains(get_selected_cubic_segments(selection))
 
-			for node in selection:
-				node_segment = node.getSegmentNodes()
-				if len(node_segment) == 4:
-					unique_key = hash(tuple([node.index for node in node_segment]))
-					segments_set[unique_key] = node_segment
+			if loops or len(chains) != 2 or len(chains[0]) != len(chains[1]):
+				output(1, 'Make monoline', 'Select the two sides of one stroke: whole curves, same number of curves per side! Layer: {}; Sides = {}; Curves per side = {}{}'.format(
+					layer, len(chains), [len(chain) for chain in chains], '; Closed rings = {}'.format(loops) if loops else ''))
+				continue
 
-			if len(segments_set.keys()) >= 2:
-				snap_to = None
-				if snap_lookup:
-					v = snap_lookup.get(layer)
-					if v is not None:
-						snap_to = [float(v)]
+			snap_to = None
+			if snap_lookup:
+				v = snap_lookup.get(layer)
+				if v is not None:
+					snap_to = [float(v)]
 
-				data = list(segments_set.values())
-				curve_A = eCurveEx(data[0])
-				curve_B = eCurveEx(data[-1])
-				new_curve_A, new_curve_B = curve_A.make_monoline(
-					curve_B, target_width=None, preserve_taper=preserve_taper,
-					snap_to=snap_to, snap_tolerance=snap_tolerance, apply=True)
-				do_update = True
-			else:
-				output(1, 'Make monoline', 'Selection must be 2 curves = 8 Nodes! Current = {}'.format(len(selection)))
+			sides = [[CubicBezier(*[(node.x, node.y) for node in segment]) for segment in chain] for chain in chains]
+			new_sides = CubicBezier.make_monoline_chain(
+				sides[0], sides[1], target_width=None, preserve_taper=preserve_taper,
+				snap_to=snap_to, snap_tolerance=snap_tolerance)
+
+			# - Joint nodes are shared by two segments; both write the same position
+			for chain, new_chain in zip(chains, new_sides):
+				for segment, new_curve in zip(chain, new_chain):
+					for node, point in zip(segment, new_curve.points):
+						node.x, node.y = point.x, point.y
+
+			do_update = True
 
 		if do_update:
 			glyph.updateObject(glyph.fl, '{};\tMake monoline @ {}.'.format(glyph.name, '; '.join(wLayers)))
@@ -1973,20 +2034,12 @@ class TRNodeActionCollector(object):
 
 		# - Process
 		for layer, selection in selection_per_layer.items():
-			segments_set = {}
+			data = get_selected_cubic_segments(selection)
 
-			for node in selection:
-				node_segment = node.getSegmentNodes()
-				if node_segment is not None and len(node_segment) == 4:
-					unique_key = hash(tuple([node.index for node in node_segment]))
-					segments_set[unique_key] = node_segment
-
-			if len(segments_set.keys()) >= 2:
-				data = list(segments_set.values())
-
+			if len(data) == 2:
 				# - Two side segments as complex control-point tuples
 				side_a = tuple(complex(n.x, n.y) for n in data[0])
-				side_b = tuple(complex(n.x, n.y) for n in data[-1])
+				side_b = tuple(complex(n.x, n.y) for n in data[1])
 
 				result = fake_stroke_expand(
 					side_a, side_b,

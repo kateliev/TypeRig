@@ -1415,9 +1415,10 @@ class CubicBezier(PointsArithmetic):
 		Treats the two curves as the envelope of an imaginary monoline pen
 		drawn along their midline. The median is the per-control-point vector
 		mean; the new sides are placed along the perpendicular stem normals
-		at the median's two endpoints. Both output curves end up with the
-		same handle angles AND the same handle lengths, so their curvatures
-		match by construction (truly parallel).
+		at the median's two endpoints. Both output curves keep the median's
+		handle angles; their handle lengths are fitted per side as offsets of
+		the median (longer outside a bend, shorter inside), so the stem width
+		stays constant along curved strokes too. See make_monoline_chain.
 
 		Args:
 			other          : CubicBezier - opposite side of the stem
@@ -1435,77 +1436,306 @@ class CubicBezier(PointsArithmetic):
 			                 the snap band (default 0.25 = +/-25 percent).
 
 		Returns:
-			(new_self, new_other): two CubicBezier objects, both exact
-			offsets of the shared skeleton
+			(new_self, new_other): two CubicBezier objects, both offsets
+			of the shared skeleton
 
 		Notes:
 			- No `mode` argument: the median is symmetric by definition.
 			- Drops per-side handle-length asymmetry. Use make_collinear
 			  if the designer's per-side asymmetry must be preserved.
 		'''
-		other_matched, was_reversed = other.match_direction_to(self)
+		# - Single-segment case of the chain solver
+		result_a, result_b = self.__class__.make_monoline_chain(
+			[self], [other], target_width=target_width, preserve_taper=preserve_taper,
+			snap_to=snap_to, snap_tolerance=snap_tolerance)
 
-		c0 = self
-		c1 = other_matched
+		return result_a[0], result_b[0]
 
-		# Median control polygon (vector mean)
-		m_p0 = Point((c0.p0.x + c1.p0.x) / 2.0, (c0.p0.y + c1.p0.y) / 2.0)
-		m_p1 = Point((c0.p1.x + c1.p1.x) / 2.0, (c0.p1.y + c1.p1.y) / 2.0)
-		m_p2 = Point((c0.p2.x + c1.p2.x) / 2.0, (c0.p2.y + c1.p2.y) / 2.0)
-		m_p3 = Point((c0.p3.x + c1.p3.x) / 2.0, (c0.p3.y + c1.p3.y) / 2.0)
+	@staticmethod
+	def make_monoline_chain(chain_a, chain_b, target_width=None, preserve_taper=False,
+	                        snap_to=None, snap_tolerance=0.25, smooth_tolerance=2.0):
+		'''Monoline regularization of a stem whose two sides are runs of
+		connected cubic segments (chains), e.g. a bent stroke drawn with two
+		curves per side.
 
-		# Tangent at each endpoint, taken from the median's own handles.
-		# Fall back to the average of the two side tangents if the median
-		# handle is degenerate (coincident with its on-curve).
-		def _tangent(start, handle, fallback_a, fallback_b):
-			v = handle - start
-			if v.magnitude > 0:
-				return math.atan2(v.y, v.x)
-			if math.isnan(fallback_a) or math.isnan(fallback_b):
-				return float('nan')
-			return (fallback_a + fallback_b) / 2.0
+		The median control polygon is the per-point mean of the two chains,
+		matched segment by segment; the new sides are its +/- offsets. Every
+		on-curve of the median is a 'station' with its own normal and width.
 
-		a_start = _tangent(m_p0, m_p1,
-		                   c0.p0.angle_to(c0.p1, add=0),
-		                   c1.p0.angle_to(c1.p1, add=0))
-		a_end   = _tangent(m_p3, m_p2,
-		                   c0.p3.angle_to(c0.p2, add=0),
-		                   c1.p3.angle_to(c1.p2, add=0))
+		Handles keep the median's handle directions (so smooth joints stay
+		smooth); their lengths are fitted per side: first scaled by the exact
+		offset-curve end derivative (1 - d * curvature), then refined so the
+		side passes through the true offset of the median at t = .5. Without
+		this, equal handle lengths on both sides pinch the inside of a bend.
 
-		# Perpendicular widths along the stem normals
-		w_start, n_start, sgn_start = self._perpendicular_width(c0.p0, c1.p0, a_start)
-		w_end,   n_end,   sgn_end   = self._perpendicular_width(c0.p3, c1.p3, a_end)
+		Joints between segments:
+			- smooth (both sides smooth within smooth_tolerance degrees):
+			  the median handles are aligned to the bisector tangent, so
+			  both output sides come out exactly smooth there.
+			- corner: incoming and outgoing segments keep their own normals
+			  and the joint is offset to the miter point.
+
+		Args:
+			chain_a, chain_b : list[CubicBezier] - connected segments of the
+			                   two sides, same count. chain_b may run in the
+			                   opposite direction (matched on chain ends).
+			target_width, preserve_taper, snap_to, snap_tolerance:
+			                   as make_monoline. The uniform width is the
+			                   mean of all station widths; with
+			                   preserve_taper each station keeps (snaps) its
+			                   own width.
+			smooth_tolerance : float - degrees; max kink at a side joint
+			                   still treated as smooth.
+
+		Returns:
+			(new_chain_a, new_chain_b): lists of CubicBezier, in the input
+			order and direction of each chain.
+
+		make_monoline is the single-segment case of this method.
+		'''
+		count = len(chain_a)
+
+		if count == 0 or count != len(chain_b):
+			raise ValueError('make_monoline_chain: chains must be non-empty and of equal length ({} vs {})'.format(count, len(chain_b)))
+
+		cls = chain_a[0].__class__
+
+		# - Match direction on the chain ends
+		a_start, a_end = chain_a[0].p0, chain_a[-1].p3
+		b_start, b_end = chain_b[0].p0, chain_b[-1].p3
+		dist_same = a_start.diff_to(b_start) + a_end.diff_to(b_end)
+		dist_reversed = a_start.diff_to(b_end) + a_end.diff_to(b_start)
+		was_reversed = dist_reversed < dist_same
+
+		side_b = [segment.doSwap() for segment in reversed(chain_b)] if was_reversed else list(chain_b)
+		side_a = list(chain_a)
+
+		# - Plain float helpers (x, y tuples)
+		def _xy(point):
+			return (float(point.x), float(point.y))
+
+		def _mid(p, q):
+			return ((p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0)
+
+		def _sub(p, q):
+			return (p[0] - q[0], p[1] - q[1])
+
+		def _len(v):
+			return math.hypot(v[0], v[1])
+
+		def _unit(v):
+			length = _len(v)
+			return (v[0] / length, v[1] / length) if length > 0 else None
+
+		def _normal(t):
+			return (-t[1], t[0])
+
+		def _kink(v_in, v_out):
+			# - Angle (degrees) between incoming and outgoing directions; 0 if degenerate
+			u_in, u_out = _unit(v_in), _unit(v_out)
+			if u_in is None or u_out is None: return 0.
+			dot = max(-1., min(1., u_in[0] * u_out[0] + u_in[1] * u_out[1]))
+			return math.degrees(math.acos(dot))
+
+		pts_a = [[_xy(p) for p in segment.points] for segment in side_a]
+		pts_b = [[_xy(p) for p in segment.points] for segment in side_b]
+
+		# - Median control polygon (per segment: p0, p1, p2, p3)
+		med = [[_mid(pa, pb) for pa, pb in zip(seg_a, seg_b)] for seg_a, seg_b in zip(pts_a, pts_b)]
+
+		# - Station side points (on-curves of each side)
+		station_a = [seg[0] for seg in pts_a] + [pts_a[-1][3]]
+		station_b = [seg[0] for seg in pts_b] + [pts_b[-1][3]]
+
+		def _side_tangent_fallback(k, at_start):
+			# - Average of the two side tangents at a chain end (make_monoline fallback)
+			if at_start:
+				va = _unit(_sub(pts_a[0][1], pts_a[0][0])); vb = _unit(_sub(pts_b[0][1], pts_b[0][0]))
+			else:
+				va = _unit(_sub(pts_a[-1][3], pts_a[-1][2])); vb = _unit(_sub(pts_b[-1][3], pts_b[-1][2]))
+			if va is None or vb is None: return None
+			return _unit((va[0] + vb[0], va[1] + vb[1]))
+
+		# - Station normals: (n_in, n_out); smooth stations have n_in == n_out
+		normals = []
+		smooth = []
+
+		for k in range(count + 1):
+			if k == 0:
+				t = _unit(_sub(med[0][1], med[0][0])) or _side_tangent_fallback(k, True)
+				n = _normal(t) if t is not None else None
+				normals.append((n, n)); smooth.append(True)
+
+			elif k == count:
+				t = _unit(_sub(med[-1][3], med[-1][2])) or _side_tangent_fallback(k, False)
+				n = _normal(t) if t is not None else None
+				normals.append((n, n)); smooth.append(True)
+
+			else:
+				joint = med[k][0]
+				v_in = _sub(joint, med[k - 1][2])
+				v_out = _sub(med[k][1], joint)
+
+				kink_a = _kink(_sub(pts_a[k][0], pts_a[k - 1][2]), _sub(pts_a[k][1], pts_a[k][0]))
+				kink_b = _kink(_sub(pts_b[k][0], pts_b[k - 1][2]), _sub(pts_b[k][1], pts_b[k][0]))
+				is_smooth = kink_a <= smooth_tolerance and kink_b <= smooth_tolerance
+
+				u_in, u_out = _unit(v_in), _unit(v_out)
+
+				if u_in is None and u_out is None:
+					t_in = t_out = _unit(_sub(med[k][3], med[k - 1][0]))
+
+				elif u_in is None or u_out is None:
+					t_in = t_out = u_in or u_out
+
+				elif is_smooth:
+					t_in = t_out = _unit((u_in[0] + u_out[0], u_in[1] + u_out[1])) or u_out
+
+				else:
+					t_in, t_out = u_in, u_out
+
+				if is_smooth and t_in is not None:
+					# - Align the median handles to the shared tangent, keep their lengths
+					len_in, len_out = _len(v_in), _len(v_out)
+					med[k - 1][2] = (joint[0] - t_in[0] * len_in, joint[1] - t_in[1] * len_in)
+					med[k][1] = (joint[0] + t_out[0] * len_out, joint[1] + t_out[1] * len_out)
+
+				normals.append((_normal(t_in) if t_in is not None else None,
+				                _normal(t_out) if t_out is not None else None))
+				smooth.append(is_smooth)
+
+		# - Station widths and signs (signed projection of a - b on the normal)
+		def _project(k, n):
+			if n is None:
+				delta = _sub(station_a[k], station_b[k])
+				return _len(delta), _unit(delta) or (0., 0.), 1
+			delta = _sub(station_a[k], station_b[k])
+			signed = delta[0] * n[0] + delta[1] * n[1]
+			return abs(signed), n, (1 if signed >= 0 else -1)
+
+		widths, frames = [], []
+
+		for k in range(count + 1):
+			n_in, n_out = normals[k]
+			w_in, n_in, s_in = _project(k, n_in)
+			w_out, n_out, s_out = _project(k, n_out)
+			widths.append((w_in + w_out) / 2.0)
+			frames.append(((n_in[0] * s_in, n_in[1] * s_in), (n_out[0] * s_out, n_out[1] * s_out)))
+
+		snap_width = chain_a[0]._snap_width
 
 		if preserve_taper:
-			# Snap each end independently (or honor explicit target_width on both).
-			chosen_start = self._snap_width(w_start, target_width, snap_to, snap_tolerance)
-			chosen_end   = self._snap_width(w_end,   target_width, snap_to, snap_tolerance)
-			half_start = chosen_start / 2.0
-			half_end   = chosen_end   / 2.0
+			halves = [snap_width(w, target_width, snap_to, snap_tolerance) / 2.0 for w in widths]
 		else:
-			measured = (w_start + w_end) / 2.0
-			chosen_width = self._snap_width(measured, target_width, snap_to, snap_tolerance)
-			half_start = half_end = chosen_width / 2.0
+			chosen = snap_width(sum(widths) / len(widths), target_width, snap_to, snap_tolerance)
+			halves = [chosen / 2.0] * len(widths)
 
-		def _offset(base, n_hat, sgn, half):
-			return (Point(base.x + sgn * half * n_hat.x, base.y + sgn * half * n_hat.y),
-			        Point(base.x - sgn * half * n_hat.x, base.y - sgn * half * n_hat.y))
+		# - Offset vectors (pointing from the median towards side a)
+		def _station_offset(k):
+			(n_in, n_out), half = frames[k], halves[k]
+			dot = n_in[0] * n_out[0] + n_in[1] * n_out[1]
 
-		# On-curves use the local end's normal; handles share the normal of
-		# their adjacent on-curve (parallel control polygon, Tiller-Hanson at
-		# endpoints).
-		new_p0_0, new_p0_1 = _offset(m_p0, n_start, sgn_start, half_start)
-		new_p1_0, new_p1_1 = _offset(m_p1, n_start, sgn_start, half_start)
-		new_p2_0, new_p2_1 = _offset(m_p2, n_end,   sgn_end,   half_end)
-		new_p3_0, new_p3_1 = _offset(m_p3, n_end,   sgn_end,   half_end)
+			if smooth[k] or 1. + dot < 1e-6:
+				return (n_out[0] * half, n_out[1] * half)
 
-		result_0 = self.__class__(new_p0_0.tuple, new_p1_0.tuple, new_p2_0.tuple, new_p3_0.tuple)
-		result_1 = self.__class__(new_p0_1.tuple, new_p1_1.tuple, new_p2_1.tuple, new_p3_1.tuple)
+			# - Miter: point at distance half from both offset lines
+			scale = half / (1. + dot)
+			return ((n_in[0] + n_out[0]) * scale, (n_in[1] + n_out[1]) * scale)
+
+		def _shift(point, vec, sign):
+			return (point[0] + sign * vec[0], point[1] + sign * vec[1])
+
+		def _cross(u, v):
+			return u[0] * v[1] - u[1] * v[0]
+
+		def _handle(on_point, handle_vec, tangent, offset, curvature):
+			# - Offset-curve end derivative: |C_d'| = |C'| * (1 - d * k), d signed
+			# - along the left normal of the forward tangent. Keeps the handle
+			# - direction, scales its length (longer outside a bend, shorter inside).
+			if tangent is None:
+				factor = 1.
+			else:
+				distance = _cross(tangent, offset)
+				factor = max(1. - distance * curvature, 0.05)
+
+			return (on_point[0] + handle_vec[0] * factor, on_point[1] + handle_vec[1] * factor)
+
+		result_a, result_b = [], []
+
+		for k in range(count):
+			off_start = _station_offset(k)
+			off_end = _station_offset(k + 1)
+			off_out = (frames[k][1][0] * halves[k], frames[k][1][1] * halves[k])
+			off_in = (frames[k + 1][0][0] * halves[k + 1], frames[k + 1][0][1] * halves[k + 1])
+			m_p0, m_p1, m_p2, m_p3 = med[k]
+
+			# - Median end tangents and signed curvatures: k = 2/3 * cross / |v|^3
+			v1, v2, v3 = _sub(m_p1, m_p0), _sub(m_p2, m_p1), _sub(m_p3, m_p2)
+			t_start, t_end = _unit(v1), _unit(v3)
+			k_start = 2. / 3. * _cross(v1, v2) / _len(v1) ** 3 if t_start is not None else 0.
+			k_end = 2. / 3. * _cross(v2, v3) / _len(v3) ** 3 if t_end is not None else 0.
+			h_start = v1
+			h_end = _sub(m_p2, m_p3)
+
+			# - Median point and left normal at t = .5
+			m_mid = ((m_p0[0] + 3 * m_p1[0] + 3 * m_p2[0] + m_p3[0]) / 8., (m_p0[1] + 3 * m_p1[1] + 3 * m_p2[1] + m_p3[1]) / 8.)
+			t_mid = _unit(_sub(_sub(m_p3, m_p0), _sub(m_p1, m_p2)))	# B'(.5) ~ p3 + p2 - p1 - p0
+
+			for sign, result in ((1, result_a), (-1, result_b)):
+				seg_off_out = (sign * off_out[0], sign * off_out[1])
+				seg_off_in = (sign * off_in[0], sign * off_in[1])
+				p0 = _shift(m_p0, off_start, sign)
+				p3 = _shift(m_p3, off_end, sign)
+				p1 = _handle(p0, h_start, t_start, seg_off_out, k_start)
+				p2 = _handle(p3, h_end, t_end, seg_off_in, k_end)
+
+				u, v = t_start, _unit(h_end)
+
+				if u is not None and v is not None:
+					det = _cross(u, v)
+					chord = _sub(p3, p0)
+
+					# - Tunni point: where the two end tangents meet. A handle
+					# - reaching past it makes the side overshoot (inner side of
+					# - a tight bend), so lengths are capped there.
+					limit = None
+					if abs(det) > 1e-3:
+						reach_start, reach_end = _cross(chord, v) / det, _cross(chord, u) / det
+						if reach_start > 0 and reach_end > 0:
+							limit = (reach_start, reach_end)
+
+					def _fits(len_start, len_end):
+						if len_start <= 0 or len_end <= 0: return False
+						return limit is None or (len_start <= limit[0] and len_end <= limit[1])
+
+					# - Refine: solve both lengths so the side passes through the
+					# - true offset of the median at t = .5:
+					# - B(.5) = (4 p0 + 4 p3) / 8 + 3/8 (a * u + b * v)
+					solved = False
+					if t_mid is not None and abs(det) > 1e-3:
+						distance = (_cross(t_start, seg_off_out) + _cross(t_end, seg_off_in)) / 2.
+						target = (m_mid[0] - t_mid[1] * distance, m_mid[1] + t_mid[0] * distance)
+						rhs = ((8 * target[0] - 4 * p0[0] - 4 * p3[0]) / 3., (8 * target[1] - 4 * p0[1] - 4 * p3[1]) / 3.)
+						len_start, len_end = _cross(rhs, v) / det, _cross(u, rhs) / det
+
+						if _fits(len_start, len_end):
+							p1 = (p0[0] + u[0] * len_start, p0[1] + u[1] * len_start)
+							p2 = (p3[0] + v[0] * len_end, p3[1] + v[1] * len_end)
+							solved = True
+
+					if not solved and limit is not None:
+						# - Curvature-scaled lengths, capped at the Tunni point
+						len_start = min(_len(_sub(p1, p0)), limit[0])
+						len_end = min(_len(_sub(p2, p3)), limit[1])
+						p1 = (p0[0] + u[0] * len_start, p0[1] + u[1] * len_start)
+						p2 = (p3[0] + v[0] * len_end, p3[1] + v[1] * len_end)
+
+				result.append(cls(p0, p1, p2, p3))
 
 		if was_reversed:
-			result_1 = result_1.doSwap()
+			result_b = [segment.doSwap() for segment in reversed(result_b)]
 
-		return result_0, result_1
+		return result_a, result_b
 
 
 	# -- Corner operations -----------------------------------------
