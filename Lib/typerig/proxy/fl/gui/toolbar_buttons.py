@@ -30,7 +30,7 @@ from typerig.proxy.fl.gui.dialogs import TRLayerSelectNEW
 from typerig.proxy.fl.gui.toolbar_actions import TRToolbarState, TRToolbarActions, guarded
 
 # - Init ----------------------------------
-__version__ = '1.4'
+__version__ = '1.5'
 
 # One button: token = icon font ligature name (an unknown token renders as literal text)
 Button = namedtuple('Button', 'token tip callback checkable name exclusive checked')
@@ -81,6 +81,9 @@ def toolbar_sections(act):
 				B('extrapolate', 'Extrapolate: slide on-curve nodes along their curve', act.noop, True),
 				B('node_target', 'Pick align target per master: 1 node = that node, several = center of selection; align actions then use it', act.target_toggle, True),
 				B('node_target_collapse', 'Collapse all selected nodes to target', act.target_collapse),
+				B('rotate', 'Rotate Live: rotate and skew the selection on the canvas (click again or Esc: close)\n'
+				  'Freehand: press anywhere, drag round it. Frame: corners rotate, sides skew\n'
+				  'Shift: steps. Cmd/Ctrl+press: select. Alt (Freehand + Handles): handle length', act.rotate_live, name='rotate_live'),
 			),
 			(
 				B('node_align_left', 'Align selected nodes left', partial(act.align, 'L')),

@@ -70,6 +70,7 @@ Owner decision: they are **not in the FL toolbar** (no placeholders). Status: GL
 | align | `dimension_guide` | Align to measurement line | — | `'FontMetrics_5'` | T | FL-ONLY |
 | align | `node_target` | Pick align target per master (toggle) | `npa_target_set/clear` | `ext_target` dict, `eGlyph._prepareLayers` + `selectedNodes` (as old `target_set`) | T | OK |
 | align | `node_target_collapse` | Collapse nodes to target | `npa_collapse_to_target` | old `target_collapse` logic | T | OK |
+| align | `rotate` (name `rotate_live`) | Rotate Live canvas tool (toggle) | — (Glyphs: its own tool, `TypeRig Rotate Live.glyphsTool`) | `TRRotateLiveCanvas.toggle()` (`rotate_live_canvas.py`; controller `rotate_live_controller.py`, shared with Glyphs) | — | FL-ONLY |
 
 ## `curve` — Curves
 
@@ -139,6 +140,7 @@ Owner decision: slice, cut + auto overlap align, auto overlap align, stem-center
 - No value entry fields: every value comes from the FL popup dialogs (corner size, loop overlap).
 - No Cut section (slice ... medial axis extract).
 - Align: `node_target` and `node_target_collapse` sit right after `extrapolate` (owner order, differs from Glyphs).
+- Align: `rotate` (Rotate Live) sits last in the options row. In Glyphs Rotate Live is a canvas tool of its own, so the Glyphs palette has no button for it.
 - Insert buttons: Ctrl+click opens the FL `node_insert_dlg` (time slider).
 - No observers row, no separators or gaps: the icons flow one after the other.
 - FL `node_round` / `corner_trap` modifier semantics are kept; tooltips reflect FL, not Glyphs.

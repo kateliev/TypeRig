@@ -30,7 +30,7 @@ from typerig.proxy.fl.gui import QtGui
 from typerig.proxy.fl.gui.dialogs import TRMasterValuesDLG
 
 # - Init ----------------------------------
-__version__ = '1.3'
+__version__ = '1.4'
 tool_name = 'TypeRig Toolbar'
 
 # - Helpers -------------------------------
@@ -185,6 +185,12 @@ class TRToolbarActions(object):
 
 		glyph.update()
 		glyph.updateObject(glyph.fl, 'Glyph: {}; Nodes collapsed; Layers:\t {}'.format(glyph.name, '; '.join(wLayers)))
+
+	def rotate_live(self):
+		'''Start / stop the Rotate Live canvas tool (rotate and skew the selection on the canvas).
+		Its own chips pick the mode and layers; the toolbar scope does not apply.'''
+		from typerig.proxy.fl.gui.rotate_live_canvas import TRRotateLiveCanvas
+		TRRotateLiveCanvas.toggle()
 
 	# - Curves -------------------------------
 	def segment_convert(self, to_curve):
