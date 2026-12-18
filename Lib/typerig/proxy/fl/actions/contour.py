@@ -39,6 +39,54 @@ try:
 except NameError:
 	basestring = (str, bytes)
 
+# - fontgate booleans ---------------------------------------
+# fgShape.add/subtract/intersect/excludeShape(fgShape, int mode) has the same
+# signature in FL8 and FL9, but the engines differ. FL8 works with the default
+# mode. FL9 runs no boolean unless mode has the flag 4 (bit 2) set: else add
+# empties the shape and subtract/intersect leave it unchanged. With mode 4, FL9 also
+# returns the outlines in the reverse direction to FontLab's own (removeOverlap).
+# A probe on two overlapping squares, run once, tells the two engines apart.
+# FL8 keeps the default calls without any change.
+_fg_bool_setup = None
+_fg_bool_ops = {'add':'addShape', 'subtract':'subtractShape', 'intersect':'intersectShape', 'exclude':'excludeShape'}
+
+def _fg_square(x, y, size):
+	points = [QtCore.QPointF(x, y), QtCore.QPointF(x, y + size), QtCore.QPointF(x + size, y + size), QtCore.QPointF(x + size, y)]
+	fl_shape = fl6.flShape()
+	fl_shape.addContours([fl6.flContour(points, closed=True)], True)
+	fg_shape = fgt.fgShape()
+	fl_shape.convertToFgShape(fg_shape)
+	return fg_shape
+
+def fg_bool_setup():
+	'''Returns (mode, reverse) for fgShape boolean calls in this app.
+	mode None: call with the default mode. reverse: reverse the result to match FontLab direction.'''
+	global _fg_bool_setup
+
+	if _fg_bool_setup is None:
+		mode, reverse = None, False
+		union_area = 17500. # two 100 squares, overlap 50 x 50
+
+		probe = _fg_square(0, 0, 100)
+		probe.addShape(_fg_square(50, 50, 100))
+
+		if abs(abs(probe.area()) - union_area) > 1.: # default mode did not run the boolean (FL9)
+			mode = 4
+			probe = _fg_square(0, 0, 100)
+			probe.addShape(_fg_square(50, 50, 100), mode)
+			reverse = (probe.area() > 0) != (_fg_square(0, 0, 100).area() > 0)
+
+		_fg_bool_setup = (mode, reverse)
+
+	return _fg_bool_setup
+
+def fg_bool(base_fg_shape, other_fg_shape, operation):
+	'''Apply boolean operation (add, subtract, intersect, exclude) of other_fg_shape to base_fg_shape in place.
+	The result can be in the reverse direction: see fg_bool_setup.'''
+	mode, _ = fg_bool_setup()
+	bool_method = getattr(base_fg_shape, _fg_bool_ops[operation])
+	return bool_method(other_fg_shape) if mode is None else bool_method(other_fg_shape, mode)
+
 # - Actions ------------------------------------------------
 class TRContourActionCollector(object):
 	''' Collection of all curve related tools '''
@@ -237,22 +285,16 @@ class TRContourActionCollector(object):
 						process_fg_shapes.append(temp_fg_shape)
 
 				# - Perform boolean operation
+				if not process_fg_shapes: continue
 				process_fg_shapes = list(reversed(process_fg_shapes)) if reverse_order else process_fg_shapes
 				base_fg_shape = process_fg_shapes[0]
 
 				for bop_shape in process_fg_shapes[1:]:
-					if operation == 'add':
-						base_fg_shape.addShape(bop_shape)
-					
-					elif operation == 'subtract':
-						base_fg_shape.subtractShape(bop_shape)
+					fg_bool(base_fg_shape, bop_shape, operation)
 
-					elif operation == 'intersect':
-						base_fg_shape.intersectShape(bop_shape)
+				if len(process_fg_shapes) > 1 and fg_bool_setup()[1]:
+					base_fg_shape.reverse()
 
-					elif operation == 'exclude':
-						base_fg_shape.excludeShape(bop_shape)
-				
 				# - Append the results to the first/last shape in selection
 				base_fl_shape = process_shapes[[0, -1][reverse_order]][0]
 				processed_fl_shape = fl6.flShape(base_fg_shape)
