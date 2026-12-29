@@ -2,9 +2,14 @@
 # -----------------------------------------------------------
 # The small recorder window:
 #
-#   [ Record ]  [ Stop ]      REC 00:12:41   n   27 steps
-#   [ Marker ]                note: [                    ]
-#   folder ...                                  [ Review ]
+#   [ Record ] [ Stop  ]
+#   REC 00:12:41
+#   n - 27 steps
+#   [ note             ]
+#   [ Marker ] [ Review ]
+#   folder ...
+#
+# Lean and tall: never more than two buttons side by side.
 #
 # No list of steps, no per-step input, no pop-ups while
 # recording. Running the script again shows the same window and
@@ -56,6 +61,11 @@ def find_python():
 		if path and 'windowsapps' not in path.lower(): return path		# skip the Store stub
 	return None
 
+def wrap_path(path):
+	'''Path with zero-width spaces after each separator: QLabel word wrap only
+	breaks at spaces, so a long path would be cut off in a narrow panel.'''
+	return str(path or '').replace('\\', '\\\u200b').replace('/', '/\u200b')
+
 def review_command(folder, python=None):
 	python = python or find_python() or 'python'
 	return [python, '-m', 'typerig.core.recorder', 'review', folder]
@@ -73,8 +83,10 @@ class TRRecorderPanel(QtGui.QDialog):
 		self.btn_marker = QtGui.QPushButton('Marker')
 		self.btn_review = QtGui.QPushButton('Review')
 		self.lbl_status = QtGui.QLabel('Not recording')
+		self.lbl_status.setStyleSheet('font-weight: bold;')
+		self.lbl_detail = QtGui.QLabel('')
 		self.edt_note = QtGui.QLineEdit()
-		self.edt_note.setPlaceholderText('note for the marker (optional)')
+		self.edt_note.setPlaceholderText('marker note (optional)')
 		self.lbl_folder = QtGui.QLabel('')
 		self.lbl_folder.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
 		self.lbl_folder.setWordWrap(True)
@@ -85,17 +97,19 @@ class TRRecorderPanel(QtGui.QDialog):
 		self.lbl_warning.setWordWrap(True)
 		self.lbl_warning.setStyleSheet('color: #c03030;')
 
+		self.lbl_folder.setStyleSheet('color: gray;')
 		lay = QtGui.QGridLayout()
 		lay.addWidget(self.btn_record, 0, 0)
 		lay.addWidget(self.btn_stop, 0, 1)
-		lay.addWidget(self.lbl_status, 0, 2, 1, 2)
-		lay.addWidget(self.btn_marker, 1, 0)
-		lay.addWidget(QtGui.QLabel('note:'), 1, 1)
-		lay.addWidget(self.edt_note, 1, 2, 1, 2)
-		lay.addWidget(self.lbl_folder, 2, 0, 1, 3)
-		lay.addWidget(self.btn_review, 2, 3)
-		lay.addWidget(self.edt_command, 3, 0, 1, 4)
-		lay.addWidget(self.lbl_warning, 4, 0, 1, 4)
+		lay.addWidget(self.lbl_status, 1, 0, 1, 2)
+		lay.addWidget(self.lbl_detail, 2, 0, 1, 2)
+		lay.addWidget(self.edt_note, 3, 0, 1, 2)
+		lay.addWidget(self.btn_marker, 4, 0)
+		lay.addWidget(self.btn_review, 4, 1)
+		lay.addWidget(self.lbl_folder, 5, 0, 1, 2)
+		lay.addWidget(self.edt_command, 6, 0, 1, 2)
+		lay.addWidget(self.lbl_warning, 7, 0, 1, 2)
+		lay.setRowStretch(8, 1)
 		self.setLayout(lay)
 
 		self.btn_record.clicked.connect(self.record)
@@ -108,7 +122,9 @@ class TRRecorderPanel(QtGui.QDialog):
 		self.timer.setInterval(500)
 		self.timer.timeout.connect(self.refresh)
 		self.timer.start()
-		self.setMinimumWidth(420)
+		self.setMinimumWidth(190)
+		self.setMaximumWidth(260)
+		self.resize(210, 300)
 		self.refresh()
 
 	# - Actions -------------------------
@@ -185,16 +201,22 @@ class TRRecorderPanel(QtGui.QDialog):
 		if recording:
 			st = s.status()
 			e = int(st['elapsed'])
-			self.lbl_status.setText('REC {:02d}:{:02d}:{:02d}   {}   {} steps'.format(e // 3600, e // 60 % 60, e % 60, st['glyph'] or '-', st['steps']))
-			self.lbl_folder.setText(st['folder'])
+			self.lbl_status.setText('REC {:02d}:{:02d}:{:02d}'.format(e // 3600, e // 60 % 60, e % 60))
+			self.lbl_detail.setText('{} - {} steps'.format(st['glyph'] or '-', st['steps']))
+			self.last_folder = st['folder']
+			self.lbl_folder.setText(wrap_path(st['folder']))
+			self.lbl_folder.setToolTip(st['folder'])
 			self.lbl_warning.setText(st['warnings'][-1] if st['warnings'] else '')
 		else:
 			last = rs.registry().get('session')
 			if last is not None and last.folder == self.last_folder:
-				self.lbl_status.setText('Stopped: {} steps'.format(last.steps))
+				self.lbl_status.setText('Stopped')
+				self.lbl_detail.setText('{} steps'.format(last.steps))
 			else:
 				self.lbl_status.setText('Not recording')
-			self.lbl_folder.setText(self.last_folder or '')
+				self.lbl_detail.setText('')
+			self.lbl_folder.setText(wrap_path(self.last_folder))
+			self.lbl_folder.setToolTip(self.last_folder or '')
 
 def show():
 	'''Show the recorder window (one per FontLab session).'''
