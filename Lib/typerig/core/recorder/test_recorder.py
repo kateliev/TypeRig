@@ -496,13 +496,44 @@ def test_review_server():
 		status, data = call('POST', '/api/edits', {'steps': {str(a): {'decision': 'remove', 'why': 'wrong tool'}, str(b): {'decision': 'remove'}}, 'glyphs': {'n': {'control': True}}})
 		assert status == 200 and json.loads(data)['applied']['removed'] == [a, b]
 		status, data = call('POST', '/api/export', {})
-		assert status == 200 and 'Steps kept: 0; removed: 2' in json.loads(data)['summary']
+		info = json.loads(data)
+		assert status == 200 and 'Steps kept: 0; removed: 2' in info['summary']
+		assert info['filename'] == os.path.basename(r.folder) + '-export.zip'
+		c = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+		c.request('GET', '/api/export.zip?t=' + token, headers={'Host': '127.0.0.1:%d' % port})
+		resp = c.getresponse(); zbytes = resp.read(); c.close()
+		assert resp.status == 200 and 'attachment' in resp.getheader('Content-Disposition')
+		import zipfile
+		names = zipfile.ZipFile(io.BytesIO(zbytes)).namelist()
+		top = info['filename'][:-4] + '/'
+		assert top + 'clean.json' in names and top + 'summary.md' in names, names
+		assert not os.path.exists(os.path.join(r.folder, clean.CLEAN_FILE))		# the page writes no export into the session
+		assert call('GET', '/api/export.zip', tok=False)[0] == 403
 		assert _file_hashes(r.folder)[store.EVENTS_FILE] == events_hash
 		assert call('POST', '/api/close', {})[0] == 200
 		t.join(5)
 		assert not t.is_alive()
 	finally:
 		_cleanup(r.folder)
+
+def test_export_out_and_zip():
+	import zipfile
+	r = Rec()
+	out = tempfile.mkdtemp(prefix='trrec_out_')
+	try:
+		r.start({'n': [layer('Black')]})
+		r.step('action', 'a', {'n': [layer('Black', dx=10)]})
+		r.stop()
+		clean_path, summary_path = clean.export(r.folder, out=out)
+		assert os.path.dirname(clean_path) == os.path.abspath(out) and os.path.isfile(summary_path)
+		assert os.path.isdir(os.path.join(out, 'core'))
+		assert not os.path.exists(os.path.join(r.folder, clean.CLEAN_FILE))
+		data, summary, name = clean.export_zip(r.folder)
+		names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+		assert name.endswith('-export.zip') and any(n.endswith('.xml') and '/core/' in n for n in names)
+		assert 'Steps kept: 1' in summary
+	finally:
+		_cleanup(r.folder); shutil.rmtree(out, ignore_errors=True)
 
 # - Confidentiality ---------------------
 def test_recordings_ignored_by_git():

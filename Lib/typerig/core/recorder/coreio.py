@@ -101,22 +101,34 @@ def file_name(glyph_name, smap):
 	safe = re.sub(r'[^\w.\-]+', '_', str(glyph_name), flags=re.UNICODE).strip('.') or 'glyph'
 	return '{}.{}.xml'.format(safe[:80], model.state_hash(smap)[:12])
 
+def render_states(states, smaps):
+	'''Core XML for each (glyph name, state map), in memory.
+	Returns ({canonical state map: relative path}, {relative path: XML text}).'''
+	paths, files = {}, {}
+	for glyph_name, smap in smaps:
+		key = model.canonical(smap)
+		if key in paths: continue
+		rel = CORE_FOLDER + '/' + file_name(glyph_name, smap)
+		files[rel] = glyph_xml(states, smap)
+		paths[key] = rel
+	return paths, files
+
 def write_states(folder, states, smaps):
 	'''Write core XML for each (glyph name, state map) into <folder>/core/.
 	Earlier XML files there are removed first (the folder is the export's own).
 	Returns {canonical state map: relative path}.'''
+	paths, files = render_states(states, smaps)
+	clear_core(folder)
+	for rel, text in files.items():
+		with io.open(os.path.join(folder, rel), 'w', encoding='utf-8', newline='\n') as fh:
+			fh.write(text)
+	return paths
+
+def clear_core(folder):
+	'''Empty (or create) <folder>/core/ of earlier XML files.'''
 	out_dir = os.path.join(folder, CORE_FOLDER)
 	if os.path.isdir(out_dir):
 		for name in os.listdir(out_dir):
 			if name.endswith('.xml'): os.remove(os.path.join(out_dir, name))
 	else:
 		os.makedirs(out_dir)
-	paths = {}
-	for glyph_name, smap in smaps:
-		key = model.canonical(smap)
-		if key in paths: continue
-		rel = CORE_FOLDER + '/' + file_name(glyph_name, smap)
-		with io.open(os.path.join(folder, rel), 'w', encoding='utf-8', newline='\n') as fh:
-			fh.write(glyph_xml(states, smap))
-		paths[key] = rel
-	return paths

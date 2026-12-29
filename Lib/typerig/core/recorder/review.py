@@ -6,9 +6,12 @@
 #
 # Serves one page (review.html, next to this file) on
 # 127.0.0.1, random port, random token; no CDN, no external
-# requests. The page reads the session, writes edits.json and
-# runs the export. events.jsonl and states.jsonl are never
-# changed. Standard library only; runs outside FontLab.
+# requests. The page reads the session and writes edits.json.
+# Export builds clean.json, summary.md and core/*.xml in memory
+# and hands them to the browser as one zip, saved where the user
+# chooses; nothing is written to the session folder by it.
+# events.jsonl and states.jsonl are never changed. Standard
+# library only; runs outside FontLab.
 #
 # Requests must carry the token (?t=... or X-Review-Token) and a
 # Host of 127.0.0.1 / localhost on our port (no DNS rebinding).
@@ -113,6 +116,7 @@ class ReviewServer(ThreadingHTTPServer):
 		self.token = secrets.token_urlsafe(18)
 		self.last_request = time.time()
 		self.lock = threading.Lock()
+		self.export_cache = None		# (zip bytes, file name) of the last export
 		ThreadingHTTPServer.__init__(self, ('127.0.0.1', port), ReviewHandler)
 
 	@property
@@ -135,7 +139,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
 		token = (query.get('t') or [None])[0] or self.headers.get('X-Review-Token')
 		return token is not None and secrets.compare_digest(token, self.server.token)
 
-	def _send(self, code, body, ctype='application/json; charset=utf-8'):
+	def _send(self, code, body, ctype='application/json; charset=utf-8', filename=None):
 		if isinstance(body, (dict, list)):
 			body = json.dumps(body, ensure_ascii=False).encode('utf-8')
 		elif isinstance(body, str):
@@ -143,6 +147,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
 		self.send_response(code)
 		self.send_header('Content-Type', ctype)
 		self.send_header('Content-Length', str(len(body)))
+		if filename:
+			self.send_header('Content-Disposition', 'attachment; filename="{}"'.format(filename.replace('"', '')))
 		self.send_header('Cache-Control', 'no-store')
 		self.send_header('X-Content-Type-Options', 'nosniff')
 		self.send_header('Referrer-Policy', 'no-referrer')
@@ -168,6 +174,10 @@ class ReviewHandler(BaseHTTPRequestHandler):
 			if path == '/api/session':
 				with self.server.lock:
 					return self._send(200, session_payload(self.server.folder))
+			if path == '/api/export.zip':
+				cache = self.server.export_cache
+				if cache is None: return self._send(404, {'error': 'no export built yet'})
+				return self._send(200, cache[0], 'application/zip', filename=cache[1])
 		except Exception as e:
 			return self._send(500, {'error': repr(e)})
 		return self._send(404, {'error': 'not found'})
@@ -185,10 +195,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
 					return self._send(200, {'edits': saved, 'applied': applied_summary(session, saved)})
 			if path == '/api/export':
 				with self.server.lock:
-					clean_path, summary_path = clean.export(self.server.folder)
-					with io.open(summary_path, 'r', encoding='utf-8') as fh:
-						summary = fh.read()
-				return self._send(200, {'clean': clean_path, 'summary_path': summary_path, 'summary': summary})
+					data, summary, name = clean.export_zip(self.server.folder)
+					self.server.export_cache = (data, name)
+				return self._send(200, {'filename': name, 'size': len(data), 'summary': summary})
 			if path == '/api/close':
 				self._send(200, {'ok': True})
 				threading.Thread(target=self.server.shutdown, daemon=True).start()

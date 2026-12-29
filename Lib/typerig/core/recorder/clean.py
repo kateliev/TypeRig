@@ -334,10 +334,11 @@ def build_summary(clean):
 	lines.append('')
 	return '\n'.join(lines)
 
-def add_core_xml(folder, clean):
-	'''Write every glyph state the kept steps use as TypeRig core XML
+def add_core_xml(clean):
+	'''Render every glyph state the kept steps use as TypeRig core XML
 	(core/<glyph>.<hash>.xml) and reference it from the steps as
-	core_before / core_after (None when a state is unknown or incomplete).'''
+	core_before / core_after (None when a state is unknown or incomplete).
+	Returns {relative path: XML text}; nothing is written.'''
 	from typerig.core.recorder import coreio
 	states = clean['states']
 	smaps = []
@@ -346,7 +347,7 @@ def add_core_xml(folder, clean):
 			for key in ('before', 'after'):
 				smap = g.get(key)
 				if smap and all(h in states for h in smap.values()): smaps.append((g['name'], smap))
-	paths = coreio.write_states(folder, states, smaps)
+	paths, files = coreio.render_states(states, smaps)
 	missing = 0
 	for st in clean['steps']:
 		for g in st['glyphs']:
@@ -357,22 +358,51 @@ def add_core_xml(folder, clean):
 	clean['core'] = {
 		'format': 'TypeRig core Glyph XML (typerig.core.objects.glyph.Glyph), one file per distinct glyph state',
 		'folder': coreio.CORE_FOLDER,
-		'files': len(paths),
+		'files': len(files),
 		'load': coreio.LOAD_HINT,
 		'lib_keys': 'FontLab data without a core attribute: see typerig/core/base/lib_keys.py (RECORDER_*)',
 	}
 	if missing: clean['warnings'].append('{} glyph state(s) could not be written as core XML (states missing)'.format(missing))
-	return clean
+	return files
 
-def export(folder, core_xml=True):
-	'''Write clean.json, summary.md and (core_xml) the core XML of every used
-	glyph state into the session folder. Returns the paths of clean.json and summary.md.'''
+def build_export(folder, core_xml=True):
+	'''The whole export in memory: (clean dict, {relative path: text}) with
+	clean.json, summary.md and (core_xml) core/*.xml. Paths in it are relative.'''
 	session = store.load_session(folder)
 	clean = build_clean(session)
-	if core_xml: add_core_xml(folder, clean)
-	clean_path = os.path.join(folder, CLEAN_FILE)
-	store.write_json_atomic(clean_path, clean)
-	summary_path = os.path.join(folder, SUMMARY_FILE)
-	with io.open(summary_path, 'w', encoding='utf-8', newline='\n') as fh:
-		fh.write(build_summary(clean))
-	return clean_path, summary_path
+	files = add_core_xml(clean) if core_xml else {}
+	files[CLEAN_FILE] = json.dumps(clean, ensure_ascii=False, indent=1) + '\n'
+	files[SUMMARY_FILE] = build_summary(clean)
+	return clean, files
+
+def export(folder, core_xml=True, out=None):
+	'''Write the export into out (default: the session folder). Returns the
+	paths of clean.json and summary.md.'''
+	from typerig.core.recorder import coreio
+	clean, files = build_export(folder, core_xml)
+	out = os.path.abspath(out or folder)
+	if not os.path.isdir(out): os.makedirs(out)
+	if core_xml: coreio.clear_core(out)
+	for rel, text in files.items():
+		path = os.path.join(out, *rel.split('/'))
+		tmp = path + '.tmp'
+		with io.open(tmp, 'w', encoding='utf-8', newline='\n') as fh:
+			fh.write(text)
+		os.replace(tmp, path)
+	return os.path.join(out, CLEAN_FILE), os.path.join(out, SUMMARY_FILE)
+
+def export_name(folder):
+	'''Base name for an export of this session: <session folder name>-export.'''
+	return os.path.basename(os.path.normpath(folder)) + '-export'
+
+def export_zip(folder, core_xml=True):
+	'''The export as zip bytes, every file under one top folder <session>-export/.
+	Returns (zip bytes, summary text, file name).'''
+	import zipfile
+	clean, files = build_export(folder, core_xml)
+	top = export_name(folder)
+	buf = io.BytesIO()
+	with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+		for rel in sorted(files):
+			zf.writestr(top + '/' + rel, files[rel].encode('utf-8'))
+	return buf.getvalue(), files[SUMMARY_FILE], top + '.zip'

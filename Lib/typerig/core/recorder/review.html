@@ -173,6 +173,7 @@ code { font: 400 12px/18px var(--mono); word-break: break-all; }
 .overlay .card { width: min(880px, 92vw); max-height: 86vh; overflow: auto; padding: 24px; border: none; border-radius: 28px; background: var(--md-surface-high);
 	box-shadow: 0 1px 3px rgba(0,0,0,.3), 0 4px 8px 3px rgba(0,0,0,.15); }
 .overlay h4 { margin: 0 0 16px; font: 400 24px/32px var(--font); }
+.overlay p { margin: 0 0 16px; }
 .overlay pre { white-space: pre-wrap; font: 400 12px/18px var(--mono); background: var(--md-surface-container); padding: 16px; border-radius: 12px; }
 </style>
 </head>
@@ -584,13 +585,44 @@ function overlay(...kids) {
 	card.replaceChildren(...kids, el('div', {style: 'text-align:right;margin-top:16px'}, el('button', {class: 'text', text: 'Close', onclick: () => o.classList.remove('on')})));
 	o.classList.add('on');
 }
+// Export: built in memory on the server, saved as one zip where the user chooses.
+function exportName() {
+	const parts = String(S && S.folder || 'session').split(/[\\/]/).filter(Boolean);
+	return (parts[parts.length - 1] || 'session') + '-export.zip';
+}
 document.getElementById('btn-export').addEventListener('click', async () => {
 	const btn = document.getElementById('btn-export');
+	let handle = null;
+	if (window.showSaveFilePicker) {
+		// Ask first, while the click still counts as the user's: building takes a few seconds
+		try {
+			handle = await window.showSaveFilePicker({suggestedName: exportName(),
+				types: [{description: 'Zip archive', accept: {'application/zip': ['.zip']}}]});
+		} catch (err) {
+			if (err.name === 'AbortError') return;		// cancelled: nothing to do
+			handle = null;								// picker refused: fall back to a download
+		}
+	}
 	btn.disabled = true; btn.textContent = 'Exporting\u2026';
 	try {
 		clearTimeout(saveTimer); await save();
 		const r = await api('/api/export', {});
-		overlay(el('h4', {text: 'Exported'}), kv([['clean.json', r.clean], ['summary.md', r.summary_path]]), el('pre', {text: r.summary}));
+		let where;
+		if (handle) {
+			const resp = await fetch('/api/export.zip?t=' + encodeURIComponent(TOKEN), {headers: {'X-Review-Token': TOKEN}});
+			if (!resp.ok) throw new Error('download failed (' + resp.status + ')');
+			const writable = await handle.createWritable();
+			await writable.write(await resp.blob());
+			await writable.close();
+			where = `Saved as ${handle.name}.`;
+		} else {
+			const a = el('a', {href: '/api/export.zip?t=' + encodeURIComponent(TOKEN), download: r.filename});
+			document.body.append(a); a.click(); a.remove();
+			where = `Downloaded ${r.filename}: your browser saves it in its download folder, or asks where if it is set to.`;
+		}
+		overlay(el('h4', {text: 'Exported'}),
+			el('p', {text: `${where} The zip holds clean.json, summary.md and the core/ XML files (${Math.round(r.size / 1024)} KB).`}),
+			el('pre', {text: r.summary}));
 	} catch (err) { overlay(el('div', {class: 'note-warn', text: 'Export failed: ' + err.message})); }
 	finally { btn.disabled = false; btn.textContent = 'Export'; }
 });
