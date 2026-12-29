@@ -212,6 +212,17 @@ def test_diff_groups_equal_moves():
 	assert rdiff.describe(moves[0]) == '2 nodes, x -8'
 	assert rdiff.describe(moves[1]) == '1 node, y +2'
 
+def test_diff_near_moves_grouped():
+	# a dragged on-curve node and its handles: almost the same offset
+	a = layer('Black')
+	b = layer('Black', moved={0: (2.8949, 36.5447), 1: (3.6416, 36.8333), 2: (2.8855, 36.5706), 3: (-20, 0)})
+	moves = [c for c in rdiff.diff_layer(a, b) if c['what'] == 'move']
+	assert len(moves) == 2, moves
+	near = [c for c in moves if c.get('approx')][0]
+	assert len(near['nodes']) == 3 and len(near['deltas']) == 3
+	assert rdiff.describe(near) == '3 nodes, x ~+3.1 y ~+36.6', rdiff.describe(near)
+	assert [c for c in moves if not c.get('approx')][0]['dx'] == -20
+
 def test_diff_start_and_direction():
 	a = layer('Black')
 	b = layer('Black', points=SQUARE[2:] + SQUARE[:2])

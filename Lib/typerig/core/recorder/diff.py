@@ -32,6 +32,7 @@ from typerig.core.recorder import model
 __version__ = '1.0.0'
 
 TOL = 1e-4
+NEAR = 1.0		# font units: moves this close are listed together in the text (a dragged node and its handles)
 
 # - Helpers -----------------------------
 def _num(v):
@@ -125,8 +126,7 @@ def diff_layer(a, b):
 
 	if starts: out.append({'what': 'start', 'contours': starts})
 	if reversed_: out.append({'what': 'direction', 'contours': reversed_})
-	for (dx, dy), nodes in sorted(moves.items(), key=lambda kv: -len(kv[1])):
-		out.append({'what': 'move', 'dx': dx, 'dy': dy, 'nodes': nodes})
+	out.extend(_cluster_moves(moves))
 	if retyped: out.append({'what': 'type', 'nodes': retyped})
 	if smooth_on: out.append({'what': 'smooth', 'to': True, 'nodes': smooth_on})
 	if smooth_off: out.append({'what': 'smooth', 'to': False, 'nodes': smooth_off})
@@ -139,6 +139,32 @@ def diff_layer(a, b):
 			out.append({'what': 'anchor', 'name': name, 'from': aa.get(name), 'to': ab.get(name)})
 	if (a.get('guides') or []) != (b.get('guides') or []):
 		out.append({'what': 'guides', 'from': len(a.get('guides') or []), 'to': len(b.get('guides') or [])})
+	return out
+
+def _cluster_moves(moves):
+	'''Equal moves are one change. Moves within NEAR of each other (a dragged
+	node and its handles, pixel rounding) are one approximate change with the
+	mean offset; the exact offset of each node is kept in 'deltas'.'''
+	clusters = []		# [[(dx, dy) of the largest group, [((dx, dy), nodes)]]]
+	for (dx, dy), nodes in sorted(moves.items(), key=lambda kv: -len(kv[1])):
+		for c in clusters:
+			if abs(c[0][0] - dx) <= NEAR and abs(c[0][1] - dy) <= NEAR:
+				c[1].append(((dx, dy), nodes))
+				break
+		else:
+			clusters.append([(dx, dy), [((dx, dy), nodes)]])
+	out = []
+	for key, groups in clusters:
+		if len(groups) == 1:
+			out.append({'what': 'move', 'dx': key[0], 'dy': key[1], 'nodes': groups[0][1]})
+			continue
+		nodes, deltas = [], []
+		for (dx, dy), ns in groups:
+			nodes.extend(ns)
+			deltas.extend([[dx, dy]] * len(ns))
+		mx = model.rnd(sum(d[0] for d in deltas) / len(deltas))
+		my = model.rnd(sum(d[1] for d in deltas) / len(deltas))
+		out.append({'what': 'move', 'dx': mx, 'dy': my, 'approx': True, 'nodes': nodes, 'deltas': deltas})
 	return out
 
 def diff_glyph_data(a, b):
@@ -172,6 +198,11 @@ def describe(c):
 	if w == 'move':
 		n = len(c['nodes'])
 		axes = []
+		if c.get('approx'):
+			sx, sy = ('x ~' + _signed(round(c['dx'], 1))), ('y ~' + _signed(round(c['dy'], 1)))
+			if any(abs(d[0]) > TOL for d in c['deltas']): axes.append(sx)
+			if any(abs(d[1]) > TOL for d in c['deltas']): axes.append(sy)
+			return '{} nodes, {}'.format(n, ' '.join(axes))
 		if abs(c['dx']) > TOL: axes.append('x ' + _signed(c['dx']))
 		if abs(c['dy']) > TOL: axes.append('y ' + _signed(c['dy']))
 		return '{} node{}, {}'.format(n, '' if n == 1 else 's', ' '.join(axes))

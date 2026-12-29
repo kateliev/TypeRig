@@ -343,6 +343,9 @@ class RecorderSession(object):
 			if n1 == n0 and r1 > r0: return 'redo', 'Redo (History)', fields
 			# a new History row nobody announced: a canvas edit (drag, tool) - keep FontLab's title
 			if text: return 'manual', text, fields
+		# any flush: if FontLab added a History row since the last step, its title names the edit
+		if self.hist_last is not None and now_hist is not None and now_hist[1] > self.hist_last[1] and now_hist[2]:
+			return 'manual', now_hist[2], fields
 		return 'manual', '', fields
 
 	def _ui_event(self):
