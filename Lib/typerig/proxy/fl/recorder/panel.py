@@ -7,11 +7,14 @@
 #   n - 27 steps
 #   [ note             ]
 #   [ Marker ] [ Review ]
-#   folder ...
+#   [ Folder...         ]
+#   Saves to: ...
 #
-# Lean and tall: never more than two buttons side by side.
-# Record opens a Save dialog: the name typed there becomes the
-# session folder (suggested: next to the font, in <font>.recordings).
+# Lean and tall: never more than two buttons side by side, and one
+# action per button. Record starts at once, into
+# <folder>/<date-time>-recording; the folder is <font folder>/
+# <font>.recordings unless Folder... chose another one (kept for
+# this FontLab session). A font never saved needs Folder... first.
 #
 # No list of steps, no per-step input, no pop-ups while
 # recording. Running the script again shows the same window and
@@ -43,7 +46,6 @@ from PythonQt import QtCore, QtGui
 import typerig
 from typerig.proxy.fl.recorder import session as rs
 from typerig.proxy.fl.recorder import state
-from typerig.core.recorder import store
 
 # - Init --------------------------------
 __version__ = '1.0.0'
@@ -63,6 +65,15 @@ def find_python():
 		path = shutil.which(name)
 		if path and 'windowsapps' not in path.lower(): return path		# skip the Store stub
 	return None
+
+def new_session_folder(root):
+	'''<root>/<date-time>-recording, made unique if that name is taken.'''
+	base = os.path.join(root, datetime.datetime.now().strftime('%y%m%d-%H%M%S') + '-recording')
+	folder, n = base, 2
+	while os.path.exists(folder):
+		folder = '{}-{}'.format(base, n)
+		n += 1
+	return folder
 
 def wrap_path(path):
 	'''Path with zero-width spaces after each separator: QLabel word wrap only
@@ -85,6 +96,8 @@ class TRRecorderPanel(QtGui.QDialog):
 		self.btn_stop = QtGui.QPushButton('Stop')
 		self.btn_marker = QtGui.QPushButton('Marker')
 		self.btn_review = QtGui.QPushButton('Review')
+		self.btn_folder = QtGui.QPushButton('Folder...')
+		self.btn_folder.setToolTip('Choose the folder that new recordings are saved in')
 		self.lbl_status = QtGui.QLabel('Not recording')
 		self.lbl_status.setStyleSheet('font-weight: bold;')
 		self.lbl_detail = QtGui.QLabel('')
@@ -109,10 +122,11 @@ class TRRecorderPanel(QtGui.QDialog):
 		lay.addWidget(self.edt_note, 3, 0, 1, 2)
 		lay.addWidget(self.btn_marker, 4, 0)
 		lay.addWidget(self.btn_review, 4, 1)
-		lay.addWidget(self.lbl_folder, 5, 0, 1, 2)
-		lay.addWidget(self.edt_command, 6, 0, 1, 2)
-		lay.addWidget(self.lbl_warning, 7, 0, 1, 2)
-		lay.setRowStretch(8, 1)
+		lay.addWidget(self.btn_folder, 5, 0, 1, 2)
+		lay.addWidget(self.lbl_folder, 6, 0, 1, 2)
+		lay.addWidget(self.edt_command, 7, 0, 1, 2)
+		lay.addWidget(self.lbl_warning, 8, 0, 1, 2)
+		lay.setRowStretch(9, 1)
 		self.setLayout(lay)
 
 		self.btn_record.clicked.connect(self.record)
@@ -120,6 +134,7 @@ class TRRecorderPanel(QtGui.QDialog):
 		self.btn_marker.clicked.connect(self.marker)
 		self.edt_note.returnPressed.connect(self.marker)
 		self.btn_review.clicked.connect(self.review)
+		self.btn_folder.clicked.connect(self.choose_folder)
 
 		self.timer = QtCore.QTimer(self)
 		self.timer.setInterval(500)
@@ -132,6 +147,7 @@ class TRRecorderPanel(QtGui.QDialog):
 
 	# - Actions -------------------------
 	def record(self):
+		'''Start recording at once (no dialog).'''
 		if rs.current_session() is not None:
 			self.refresh()
 			return
@@ -139,11 +155,13 @@ class TRRecorderPanel(QtGui.QDialog):
 		if font is None:
 			self.lbl_warning.setText('Open a font first.')
 			return
-		folder = self.choose_folder(state.font_path(font))
-		if folder is None: return
-		name = os.path.basename(os.path.normpath(folder))
+		root = self.target_root(state.font_path(font))
+		if root is None:
+			self.lbl_warning.setText('This font was never saved: choose a folder with Folder... first.')
+			return
+		folder = new_session_folder(root)
 		try:
-			s = rs.RecorderSession(folder, name)
+			s = rs.RecorderSession(folder, os.path.basename(folder))
 			s.exclude = [self]
 			s.start()
 		except Exception as e:
@@ -154,43 +172,27 @@ class TRRecorderPanel(QtGui.QDialog):
 		self.lbl_warning.setText('')
 		self.refresh()
 
-	def choose_folder(self, font_path):
-		'''Save dialog for the new session: the chosen name becomes the session
-		folder. Suggested: <font folder>/<font>.recordings/<date-time>-recording
-		(a saved font), else the home folder. Returns the folder or None.'''
-		stamp = datetime.datetime.now().strftime('%y%m%d-%H%M%S') + '-recording'
-		root = rs.default_root(font_path)
-		created_root = False
-		if root is not None:
-			if not os.path.isdir(root):
-				os.makedirs(root)
-				created_root = True
-			store.protect_folder(root)		# .gitignore before anything else lands there
-		start = root or os.path.expanduser('~')
-		try:
-			while True:
-				chosen = self.ask_folder(os.path.normpath(os.path.join(start, stamp)))
-				if not chosen: return None
-				chosen = os.path.abspath(chosen)
-				if os.path.isfile(chosen):
-					self.lbl_warning.setText('A file with that name exists: choose another name.')
-				elif os.path.isdir(chosen) and os.path.exists(os.path.join(chosen, store.EVENTS_FILE)):
-					self.lbl_warning.setText('That folder already holds a recording: choose another name.')
-				else:
-					return chosen
-				start = os.path.dirname(chosen)
-		finally:
-			if created_root and os.listdir(root) in ([], [store.GITIGNORE_FILE]):
-				# cancelled or saved elsewhere: leave no empty recordings folder behind
-				try:
-					if os.path.exists(os.path.join(root, store.GITIGNORE_FILE)): os.remove(os.path.join(root, store.GITIGNORE_FILE))
-					os.rmdir(root)
-				except OSError:
-					pass
+	def target_root(self, font_path):
+		'''Folder new recordings go into: the one chosen with Folder..., else
+		<font folder>/<font>.recordings, else None (font never saved).'''
+		root = rs.registry().get('root') or rs.default_root(font_path)
+		return os.path.normpath(root) if root else None
 
-	def ask_folder(self, suggested):
-		'''The Save dialog itself (separate, so tests can stand in for it).'''
-		result = QtGui.QFileDialog.getSaveFileName(self, 'Save the recording as (a folder of that name is created)', suggested, 'Recording folder (*)')
+	def choose_folder(self):
+		'''Folder... : choose where new recordings are saved.'''
+		font, _ = state.current()
+		start = self.target_root(state.font_path(font) if font is not None else '') or os.path.expanduser('~')
+		while start and not os.path.isdir(start) and os.path.dirname(start) != start:
+			start = os.path.dirname(start)		# the default .recordings folder may not exist yet
+		chosen = self.ask_directory(start)
+		if not chosen: return
+		rs.registry()['root'] = os.path.abspath(chosen)
+		self.lbl_warning.setText('')
+		self.refresh()
+
+	def ask_directory(self, start):
+		'''The folder dialog itself (separate, so tests can stand in for it).'''
+		result = QtGui.QFileDialog.getExistingDirectory(self, 'Folder for new recordings', start)
 		if isinstance(result, (tuple, list)): result = result[0] if result else ''
 		return str(result or '').strip() or None
 
@@ -236,13 +238,15 @@ class TRRecorderPanel(QtGui.QDialog):
 		self.btn_marker.setEnabled(recording)
 		self.edt_note.setEnabled(recording)
 		self.btn_review.setEnabled(not recording and bool(self.last_folder))
+		self.btn_review.setToolTip(self.last_folder or '')
+		self.btn_folder.setEnabled(not recording)
 		if recording:
 			st = s.status()
 			e = int(st['elapsed'])
 			self.lbl_status.setText('REC {:02d}:{:02d}:{:02d}'.format(e // 3600, e // 60 % 60, e % 60))
 			self.lbl_detail.setText('{} - {} steps'.format(st['glyph'] or '-', st['steps']))
 			self.last_folder = st['folder']
-			self.lbl_folder.setText(wrap_path(st['folder']))
+			self.lbl_folder.setText('Recording to: ' + wrap_path(st['folder']))
 			self.lbl_folder.setToolTip(st['folder'])
 			self.lbl_warning.setText(st['warnings'][-1] if st['warnings'] else '')
 		else:
@@ -253,8 +257,10 @@ class TRRecorderPanel(QtGui.QDialog):
 			else:
 				self.lbl_status.setText('Not recording')
 				self.lbl_detail.setText('')
-			self.lbl_folder.setText(wrap_path(self.last_folder))
-			self.lbl_folder.setToolTip(self.last_folder or '')
+			font, _ = state.current()
+			root = self.target_root(state.font_path(font) if font is not None else '')
+			self.lbl_folder.setText('Saves to: ' + wrap_path(root) if root else 'Saves to: choose a folder (the font was never saved)')
+			self.lbl_folder.setToolTip(root or '')
 
 def show():
 	'''Show the recorder window (one per FontLab session).'''
