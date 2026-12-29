@@ -41,7 +41,8 @@ from typerig.proxy.fl.recorder import state
 __version__ = '1.0.0'
 
 FULL_SIG_EVERY = 4			# ticks between all-layer signatures
-MAINTAIN_EVERY = 8			# ticks between button rescans / reload checks
+MAINTAIN_EVERY = 8			# ticks between reload checks / context expiry
+SCAN_EVERY = 16				# ticks between button rescans (new panels, rebuilt tabs)
 HISTORY_VIEW_REFRESH = 16	# ticks between History panel lookups when it was not found
 
 def modal_active():
@@ -180,7 +181,7 @@ class Watcher(object):
 		s = self.session
 		if not s.recording: return
 		self.n += 1
-		if self.n % MAINTAIN_EVERY == 0: s.maintain()
+		if self.n % MAINTAIN_EVERY == 0: s.maintain(scan=self.n % SCAN_EVERY == 0)
 		if s.action_tap.depth > 0 or modal_active(): return
 
 		font, glyph = state.current()

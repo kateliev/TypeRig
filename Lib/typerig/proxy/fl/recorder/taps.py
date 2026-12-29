@@ -131,10 +131,12 @@ class ActionTap(object):
 		return bad
 
 	def stale(self):
-		'''True if the loaded action classes are not the ones we wrapped (reload).'''
-		current = action_classes()
-		mine = set(id(c) for c in self.classes())
-		return any(id(c) not in mine for c in current)
+		'''True if a wrapped class is no longer the one its module holds
+		(reload_typerig() replaced it). Cheap: one lookup per class.'''
+		for cls in self.classes():
+			mod = sys.modules.get(cls.__module__)
+			if mod is None or getattr(mod, cls.__name__, None) is not cls: return True
+		return False
 
 	def _wrap(self, cls, name, func):
 		tap = self
@@ -261,7 +263,7 @@ def typerig_roots(main_window, exclude=()):
 
 	for w in QtGui.QApplication.topLevelWidgets():
 		try:
-			if w.visible and is_python_widget(w): add(w)
+			if is_python_widget(w) and w.visible: add(w)		# type test first: no Qt call for FontLab's own
 		except Exception:
 			continue
 	if main_window is not None:

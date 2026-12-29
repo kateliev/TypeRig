@@ -391,6 +391,54 @@ def test_export_content():
 	finally:
 		_cleanup(r.folder)
 
+# - Review server -----------------------
+def test_review_server():
+	import threading
+	import http.client
+	from typerig.core.recorder import review
+	r = Rec()
+	try:
+		r.start({'n': [layer('Black')]})
+		a = r.step('action', 'wrong', {'n': [layer('Black', dx=5)]})
+		b = r.step('undo', 'Undo wrong', {'n': [layer('Black')]})
+		r.stop()
+		events_hash = _file_hashes(r.folder)[store.EVENTS_FILE]
+		box = {}
+		t = threading.Thread(target=review.serve, args=(r.folder,), kwargs={'open_browser': False, 'ready': lambda s: box.update(s=s)}, daemon=True)
+		t.start()
+		for _ in range(100):
+			if 's' in box: break
+			import time; time.sleep(0.02)
+		srv = box['s']
+		port, token = srv.server_address[1], srv.token
+
+		def call(method, path, body=None, host='127.0.0.1:%d' % port, tok=True):
+			c = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+			p = path + ('?t=' + token if tok else '')
+			c.request(method, p, body=json.dumps(body) if body is not None else None, headers={'Host': host})
+			resp = c.getresponse()
+			data = resp.read().decode('utf-8')
+			c.close()
+			return resp.status, data
+
+		assert call('GET', '/', tok=False)[0] == 403
+		assert call('GET', '/', host='evil.example:%d' % port)[0] == 403
+		status, page = call('GET', '/')
+		assert status == 200 and token in page and 'http://' not in page.split('<script>')[1].replace('http://www.w3.org/2000/svg', '')
+		status, data = call('GET', '/api/session')
+		payload = json.loads(data)
+		assert status == 200 and [s['ids'] for s in payload['suggestions']] == [[a, b]]
+		status, data = call('POST', '/api/edits', {'steps': {str(a): {'decision': 'remove', 'why': 'wrong tool'}, str(b): {'decision': 'remove'}}, 'glyphs': {'n': {'control': True}}})
+		assert status == 200 and json.loads(data)['applied']['removed'] == [a, b]
+		status, data = call('POST', '/api/export', {})
+		assert status == 200 and 'Steps kept: 0; removed: 2' in json.loads(data)['summary']
+		assert _file_hashes(r.folder)[store.EVENTS_FILE] == events_hash
+		assert call('POST', '/api/close', {})[0] == 200
+		t.join(5)
+		assert not t.is_alive()
+	finally:
+		_cleanup(r.folder)
+
 # - Run ---------------------------------
 if __name__ == '__main__':
 	failures = 0

@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<!--
+  TypeRig Recorder - review page. Served by typerig.core.recorder.review
+  on 127.0.0.1 only. No external requests. SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TypeRig Recorder - review</title>
+<style>
+:root {
+	--bg: #f6f6f4; --panel: #ffffff; --ink: #1d1d1b; --muted: #77756f; --line: #e2e0da;
+	--accent: #2459c9; --warn: #b3261e; --warn-bg: #fdecea; --ok: #2e7d32; --sug: #8a5a00; --sug-bg: #fff4dc;
+	--sel: #e8eefc; --before: #a9a7a0; --after: #1d1d1b; --mark: #d6332a;
+	font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 13px;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); height: 100vh; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 16px; padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+header .meta { color: var(--muted); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header .status { color: var(--muted); min-width: 70px; text-align: right; }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); border-radius: 5px; padding: 4px 10px; cursor: pointer; color: var(--ink); }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.layout { flex: 1; display: grid; grid-template-columns: 210px 330px 1fr; min-height: 0; }
+.col { overflow: auto; border-right: 1px solid var(--line); min-height: 0; }
+.col h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 12px 12px 6px; font-weight: 600; }
+.glyph { display: flex; align-items: center; gap: 6px; padding: 4px 12px; cursor: pointer; }
+.glyph:hover { background: var(--sel); }
+.glyph.on { background: var(--sel); font-weight: 600; }
+.glyph .n { color: var(--muted); margin-left: auto; font-weight: normal; }
+.glyph input { margin: 0; }
+.glyph .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glyph.control .name::after { content: ' control'; color: var(--accent); font-size: 10px; font-weight: normal; }
+.box { margin: 6px 12px; padding: 8px; border-radius: 6px; font-size: 12px; }
+.box.sug { background: var(--sug-bg); color: var(--sug); }
+.box.warn { background: var(--warn-bg); color: var(--warn); }
+.box button { margin-top: 6px; font-size: 11px; padding: 2px 8px; }
+.step { display: grid; grid-template-columns: 30px 66px 1fr auto; gap: 6px; align-items: baseline; padding: 5px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.step:hover { background: #fafaf8; }
+.step.on { background: var(--sel); }
+.step .id { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.step .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step .g { grid-column: 3 / 5; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step.removed .title, .step.removed .g { text-decoration: line-through; color: var(--muted); }
+.step .flags { font-size: 11px; white-space: nowrap; }
+.marker { padding: 4px 10px; color: var(--accent); font-size: 11px; border-bottom: 1px dashed var(--line); }
+.kind { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; padding: 1px 5px; border-radius: 3px; background: #ecebe7; color: #55534d; text-align: center; }
+.kind.action { background: #e3ecfd; color: #1d4aa8; } .kind.manual { background: #eee8f7; color: #5b3a96; }
+.kind.command { background: #e2f3e5; color: #276b2d; } .kind.button, .kind.script { background: #fdf0dc; color: #8a5a00; }
+.kind.undo, .kind.redo { background: #f6e2e0; color: #9b2c22; }
+.tag { font-size: 10px; padding: 0 4px; border-radius: 3px; margin-left: 3px; }
+.tag.sug { background: var(--sug-bg); color: var(--sug); } .tag.disc { background: var(--warn-bg); color: var(--warn); }
+.tag.merge { background: #e3ecfd; color: #1d4aa8; } .tag.only { background: #ecebe7; color: #55534d; }
+main { overflow: auto; padding: 14px 18px; min-height: 0; }
+main h3 { margin: 0 0 4px; font-size: 16px; }
+.sub { color: var(--muted); margin-bottom: 10px; }
+.toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.toolbar select { font: inherit; padding: 3px; }
+.canvas { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; height: 46vh; min-height: 260px; display: flex; }
+.canvas svg { flex: 1; }
+.legend { color: var(--muted); font-size: 11px; display: flex; gap: 14px; margin-top: 4px; }
+.legend i { display: inline-block; width: 18px; height: 3px; vertical-align: middle; margin-right: 4px; }
+.diff { margin: 10px 0; padding: 0 0 0 18px; }
+.diff li { margin: 2px 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+.card h4 { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
+.decision { display: flex; gap: 4px; margin-bottom: 8px; }
+.decision button.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.decision button.on.remove { background: var(--warn); border-color: var(--warn); }
+.field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
+.field span { color: var(--muted); font-size: 11px; }
+.field input, .field textarea { font: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 5px; }
+.field textarea { min-height: 54px; resize: vertical; }
+table.kv { border-collapse: collapse; width: 100%; font-size: 12px; }
+table.kv td { padding: 2px 4px; vertical-align: top; border-bottom: 1px solid #f0efeb; }
+table.kv td:first-child { color: var(--muted); width: 84px; }
+table.kv .line { display: block; }
+table.kv .k { color: var(--muted); }
+code { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; word-break: break-all; }
+.note-warn { color: var(--warn); background: var(--warn-bg); padding: 6px 8px; border-radius: 5px; margin: 6px 0; font-size: 12px; }
+.overlay { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; align-items: center; justify-content: center; }
+.overlay.on { display: flex; }
+.overlay .card { width: min(900px, 92vw); max-height: 86vh; overflow: auto; }
+.overlay pre { white-space: pre-wrap; font-size: 12px; background: #fafaf8; padding: 10px; border-radius: 5px; }
+.empty { color: var(--muted); padding: 30px; text-align: center; }
+kbd { border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 11px; background: #fafaf8; }
+</style>
+</head>
+<body>
+<header>
+	<h1>TypeRig Recorder</h1>
+	<div class="meta" id="meta">Loading...</div>
+	<div class="status" id="status"></div>
+	<button class="primary" id="btn-export">Export</button>
+	<button id="btn-close">Close review</button>
+</header>
+<div class="layout">
+	<div class="col" id="col-glyphs"></div>
+	<div class="col" id="col-steps"></div>
+	<main id="detail"><div class="empty">Loading the session...</div></main>
+</div>
+<div class="overlay" id="overlay"><div class="card" id="overlay-card"></div></div>
+
+<script>
+'use strict';
+const TOKEN = '__REVIEW_TOKEN__';
+const CHANGE = ['action', 'button', 'script', 'command', 'manual', 'undo', 'redo'];
+const GLYPH_KEY = '@glyph';
+
+let S = null;				// session payload
+let edits = {steps: {}, glyphs: {}};
+let applied = {removed: [], groups: [], discontinuity: {}, warnings: []};
+let filterGlyph = null;		// null = whole session
+let current = null;			// selected event id
+let view = {glyph: null, layer: null};
+let saveTimer = null;
+
+// - Helpers -----------------------------
+function el(tag, attrs, ...kids) {
+	const e = document.createElement(tag);
+	for (const [k, v] of Object.entries(attrs || {})) {
+		if (k === 'class') e.className = v;
+		else if (k === 'text') e.textContent = v;
+		else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+		else if (v !== null && v !== undefined && v !== false) e.setAttribute(k, v === true ? '' : v);
+	}
+	for (const k of kids) if (k !== null && k !== undefined) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+	return e;
+}
+function svg(tag, attrs) {
+	const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+	for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+	return e;
+}
+async function api(path, body) {
+	const opt = {method: body === undefined ? 'GET' : 'POST', headers: {'X-Review-Token': TOKEN}};
+	if (body !== undefined) { opt.body = JSON.stringify(body); opt.headers['Content-Type'] = 'application/json'; }
+	const r = await fetch(path + '?t=' + encodeURIComponent(TOKEN), opt);
+	const data = await r.json();
+	if (!r.ok) throw new Error(data.error || r.status);
+	return data;
+}
+function setStatus(text) { document.getElementById('status').textContent = text; }
+function stepEdit(id) { return edits.steps[String(id)] || {}; }
+function decision(id) { return stepEdit(id).decision || 'keep'; }
+function steps() { return S.events.filter(e => CHANGE.includes(e.kind)); }
+function byId(id) { return S.events.find(e => e.id === id); }
+function touches(e, g) { return e.glyphs.some(x => x.name === g); }
+function suggestedIds() { const s = new Set(); for (const x of S.suggestions) x.ids.forEach(i => s.add(i)); return s; }
+function fmtTime(t) { return t ? t.replace('T', ' ').slice(0, 19) : '-'; }
+
+// - Load --------------------------------
+async function load() {
+	S = await api('/api/session');
+	edits = S.edits || {steps: {}, glyphs: {}};
+	edits.steps = edits.steps || {}; edits.glyphs = edits.glyphs || {};
+	applied = S.applied;
+	const m = S.meta || {};
+	const font = (m.font || {});
+	document.getElementById('meta').textContent =
+		`${m.name || ''} - ${font.name || ''} ${font.style || ''} - ${fmtTime(m.start)} to ${m.stop ? fmtTime(m.stop) : 'not stopped'} - ${steps().length} steps`;
+	const first = steps()[0];
+	current = first ? first.id : null;
+	render();
+}
+
+// - Save --------------------------------
+function changed() {
+	setStatus('Saving...');
+	clearTimeout(saveTimer);
+	saveTimer = setTimeout(save, 350);
+	render();
+}
+async function save() {
+	try {
+		const r = await api('/api/edits', edits);
+		applied = r.applied;
+		setStatus('Saved');
+		render();
+	} catch (err) { setStatus('Not saved: ' + err.message); }
+}
+
+// - Glyph column ------------------------
+function glyphNames() {
+	const names = [];
+	for (const e of S.events) for (const g of e.glyphs) if (!names.includes(g.name)) names.push(g.name);
+	return names;
+}
+function renderGlyphs() {
+	const col = document.getElementById('col-glyphs');
+	col.replaceChildren();
+	col.append(el('h2', {text: 'Glyphs (tick = control glyph)'}));
+	const all = el('div', {class: 'glyph' + (filterGlyph === null ? ' on' : ''), onclick: () => { filterGlyph = null; render(); }},
+		'Whole session', el('span', {class: 'n', text: steps().length}));
+	col.append(all);
+	for (const name of glyphNames()) {
+		const n = steps().filter(e => touches(e, name)).length;
+		const control = !!(edits.glyphs[name] || {}).control;
+		const cb = el('input', {type: 'checkbox', checked: control, title: 'Control glyph: used to check rules, not to derive them',
+			onclick: ev => { ev.stopPropagation(); }, onchange: ev => {
+				if (ev.target.checked) edits.glyphs[name] = {control: true}; else delete edits.glyphs[name];
+				changed();
+			}});
+		col.append(el('div', {class: 'glyph' + (filterGlyph === name ? ' on' : '') + (control ? ' control' : ''), onclick: () => { filterGlyph = name; view.glyph = name; render(); }},
+			cb, el('span', {class: 'name', text: name}), el('span', {class: 'n', text: n})));
+	}
+
+	if (S.suggestions.length) col.append(el('h2', {text: 'Suggested removals'}));
+	for (const s of S.suggestions) {
+		const allRemoved = s.ids.every(i => decision(i) === 'remove');
+		const box = el('div', {class: 'box sug'},
+			el('div', {text: `Steps ${s.ids.join(', ')} changed nothing in the end (${s.glyphs.join(', ')}).`}),
+			el('div', {text: s.reason}));
+		box.append(el('button', {text: allRemoved ? 'Keep them again' : 'Remove these steps', onclick: () => {
+			for (const i of s.ids) {
+				const e = edits.steps[String(i)] || {};
+				if (allRemoved) delete e.decision; else e.decision = 'remove';
+				edits.steps[String(i)] = e;
+			}
+			changed();
+		}}));
+		box.append(el('button', {text: 'Show', style: 'margin-left:4px', onclick: () => { current = s.ids[0]; render(); }}));
+		col.append(box);
+	}
+
+	const warns = [...(S.warnings || []), ...(applied.warnings || [])];
+	for (const v of S.invariant || []) warns.push(`Lost change? Glyph ${v.glyph}, step ${v.event} does not start where step ${v.previous} ended (${v.reason}).`);
+	if (warns.length) col.append(el('h2', {text: 'Warnings'}));
+	for (const w of warns) col.append(el('div', {class: 'box warn', text: w}));
+	col.append(el('h2', {text: 'Keys'}));
+	col.append(el('div', {class: 'box'}, el('kbd', {text: 'Up'}), ' / ', el('kbd', {text: 'Down'}), ' previous / next step'));
+}
+
+// - Step column -------------------------
+function groupOf(id) { return applied.groups.find(g => g.includes(id)); }
+function renderSteps() {
+	const col = document.getElementById('col-steps');
+	col.replaceChildren();
+	col.append(el('h2', {text: filterGlyph ? `Steps of ${filterGlyph}` : 'Steps'}));
+	const sug = suggestedIds();
+	let shown = 0;
+	for (const e of S.events) {
+		if (e.kind === 'marker') {
+			if (!filterGlyph) col.append(el('div', {class: 'marker', text: '-- marker' + (e.note ? ': ' + e.note : '')}));
+			continue;
+		}
+		if (!CHANGE.includes(e.kind)) continue;
+		if (filterGlyph && !touches(e, filterGlyph)) continue;
+		shown++;
+		const ed = stepEdit(e.id);
+		const d = decision(e.id);
+		const flags = el('span', {class: 'flags'});
+		if (sug.has(e.id)) flags.append(el('span', {class: 'tag sug', text: 'suggested'}));
+		if (applied.discontinuity[String(e.id)]) flags.append(el('span', {class: 'tag disc', text: 'discontinuity'}));
+		const g = groupOf(e.id);
+		if (g && g.length > 1) flags.append(el('span', {class: 'tag merge', text: g[0] === e.id ? 'merged' : '+' + g[0]}));
+		if (ed.only_this_glyph) flags.append(el('span', {class: 'tag only', text: 'only'}));
+		if (ed.why) flags.append(el('span', {class: 'tag only', text: 'why'}));
+		const names = e.glyphs.map(x => x.name);
+		const row = el('div', {class: 'step' + (current === e.id ? ' on' : '') + (d === 'remove' ? ' removed' : ''), onclick: () => { current = e.id; render(); }},
+			el('span', {class: 'id', text: e.id}),
+			el('span', {class: 'kind ' + e.kind, text: e.kind}),
+			el('span', {class: 'title', text: ed.title || e.title || (e.kind === 'manual' ? 'manual edit' : e.kind)}),
+			flags,
+			el('span', {class: 'g', text: (names.length > 3 ? names.slice(0, 3).join(', ') + ` +${names.length - 3}` : names.join(', ')) +
+				(e.glyphs[0] && e.glyphs[0].text.length ? ' - ' + e.glyphs[0].text[0] : '')}));
+		col.append(row);
+	}
+	if (!shown) col.append(el('div', {class: 'empty', text: 'No steps.'}));
+	const on = col.querySelector('.step.on');
+	if (on) on.scrollIntoView({block: 'nearest'});
+}
+
+// - Outline drawing ---------------------
+function apply(tx, x, y) {
+	if (!tx) return [x, y];
+	return [tx[0] * x + tx[2] * y + tx[4], tx[1] * x + tx[3] * y + tx[5]];
+}
+function contourPath(nodes, tx, closed) {
+	const n = nodes.length;
+	if (!n) return '';
+	let start = nodes.findIndex(p => p[2] !== 'off');
+	if (start < 0) start = 0;
+	const P = i => apply(tx, nodes[i % n][0], nodes[i % n][1]);
+	let [x0, y0] = P(start);
+	let d = `M${x0} ${y0}`;
+	let offs = [];
+	const last = closed ? start + n : n;
+	for (let k = start + 1; k <= last; k++) {
+		if (!closed && k >= n) break;
+		const node = nodes[k % n];
+		const [x, y] = P(k);
+		if (node[2] === 'off') { offs.push([x, y]); continue; }
+		if (offs.length >= 2) d += `C${offs[0][0]} ${offs[0][1]} ${offs[offs.length - 1][0]} ${offs[offs.length - 1][1]} ${x} ${y}`;
+		else if (offs.length === 1) d += `Q${offs[0][0]} ${offs[0][1]} ${x} ${y}`;
+		else d += `L${x} ${y}`;
+		offs = [];
+	}
+	return closed ? d + 'Z' : d;
+}
+function layerPath(state) {
+	let d = '';
+	for (const e of state.elements || []) for (const c of e.contours || []) d += contourPath(c.nodes, e.tx, c.closed);
+	return d;
+}
+function points(state) {
+	const pts = [];
+	for (const e of state.elements || []) for (const c of e.contours || []) for (const p of c.nodes) pts.push(apply(e.tx, p[0], p[1]));
+	return pts;
+}
+function drawOutline(holder, before, after, changedNodes) {
+	holder.replaceChildren();
+	if (!after && !before) { holder.append(el('div', {class: 'empty', text: 'No state for this layer.'})); return; }
+	const pts = [...(before ? points(before) : []), ...(after ? points(after) : [])];
+	const adv = (after || before).adv || 0;
+	pts.push([0, 0], [adv, 0]);
+	let minx = Math.min(...pts.map(p => p[0])), maxx = Math.max(...pts.map(p => p[0]));
+	let miny = Math.min(...pts.map(p => p[1])), maxy = Math.max(...pts.map(p => p[1]));
+	const pad = Math.max(maxx - minx, maxy - miny) * 0.08 + 10;
+	minx -= pad; maxx += pad; miny -= pad; maxy += pad;
+	const s = svg('svg', {viewBox: `${minx} ${-maxy} ${maxx - minx} ${maxy - miny}`, preserveAspectRatio: 'xMidYMid meet'});
+	const unit = (maxx - minx) / 600;
+	const g = svg('g', {transform: 'scale(1,-1)'});
+	g.append(svg('line', {x1: minx, y1: 0, x2: maxx, y2: 0, stroke: '#e2e0da', 'stroke-width': unit}));
+	for (const x of [0, adv]) g.append(svg('line', {x1: x, y1: miny, x2: x, y2: maxy, stroke: '#e2e0da', 'stroke-width': unit}));
+	if (before) g.append(svg('path', {d: layerPath(before), fill: 'none', stroke: 'var(--before)', 'stroke-width': 2.2 * unit, 'stroke-dasharray': `${6 * unit} ${4 * unit}`}));
+	if (after) g.append(svg('path', {d: layerPath(after), fill: 'rgba(29,29,27,.06)', 'fill-rule': 'nonzero', stroke: 'var(--after)', 'stroke-width': 1.6 * unit}));
+	if (after && changedNodes) {
+		for (const [ei, ci, ni] of changedNodes) {
+			const e = (after.elements || [])[ei]; if (!e) continue;
+			const c = (e.contours || [])[ci]; if (!c) continue;
+			const p = c.nodes[ni]; if (!p) continue;
+			const [x, y] = apply(e.tx, p[0], p[1]);
+			g.append(svg('circle', {cx: x, cy: y, r: 4.5 * unit, fill: 'var(--mark)', 'fill-opacity': p[2] === 'off' ? .45 : .9}));
+		}
+	}
+	s.append(g);
+	holder.append(s);
+}
+
+// - Detail ------------------------------
+function short(v) {
+	if (v === null || v === undefined) return '-';
+	if (typeof v === 'string') return v;
+	if (Array.isArray(v) && v.length > 6 && v.every(x => Array.isArray(x))) return `${v.length} items`;
+	const t = JSON.stringify(v);
+	return t.length > 120 ? t.slice(0, 117) + '...' : t;
+}
+function kv(rows) {
+	const t = el('table', {class: 'kv'});
+	for (const [k, v] of rows) {
+		if (v === null || v === undefined || v === '' || (typeof v === 'object' && !Object.keys(v).length)) continue;
+		const cell = el('td');
+		if (typeof v === 'object' && !Array.isArray(v)) {
+			for (const [a, b] of Object.entries(v)) cell.append(el('span', {class: 'line'}, el('span', {class: 'k', text: a + ' = '}), el('code', {text: short(b)})));
+		} else cell.append(el('code', {text: short(v)}));
+		t.append(el('tr', {}, el('td', {text: k}), cell));
+	}
+	return t;
+}
+function renderDetail() {
+	const main = document.getElementById('detail');
+	main.replaceChildren();
+	const e = current === null ? null : byId(current);
+	if (!e) { main.append(el('div', {class: 'empty', text: 'No step selected.'})); return; }
+	const ed = stepEdit(e.id);
+	main.append(el('h3', {text: `${e.id}. ${ed.title || e.title || (e.kind === 'manual' ? 'manual edit' : e.kind)}`}));
+	main.append(el('div', {class: 'sub'}, el('span', {class: 'kind ' + e.kind, text: e.kind}), '  ', fmtTime(e.t),
+		e.active_layer ? `  -  active layer ${e.active_layer}` : '', e.note ? `  -  ${e.note}` : ''));
+
+	// - Glyph and layer
+	const names = e.glyphs.map(g => g.name);
+	if (!names.includes(view.glyph)) view.glyph = (filterGlyph && names.includes(filterGlyph)) ? filterGlyph : names[0];
+	const ge = e.glyphs.find(g => g.name === view.glyph);
+	const bar = el('div', {class: 'toolbar'});
+	if (names.length > 1) {
+		const sel = el('select', {onchange: ev => { view.glyph = ev.target.value; view.layer = null; renderDetail(); }});
+		for (const n of names) sel.append(el('option', {value: n, selected: n === view.glyph, text: n}));
+		bar.append(el('span', {text: `Glyph (${names.length}):`}), sel);
+	} else if (ge) bar.append(el('b', {text: ge.name}));
+	let layers = [];
+	if (ge) {
+		layers = Object.keys(ge.after || ge.before || {}).filter(k => k !== GLYPH_KEY);
+		const changedLayers = ge.changed_layers || [];
+		if (!layers.includes(view.layer)) view.layer = changedLayers.includes(e.active_layer) ? e.active_layer : (changedLayers[0] || e.active_layer || layers[0]);
+		const sel = el('select', {onchange: ev => { view.layer = ev.target.value; renderDetail(); }});
+		for (const l of layers) sel.append(el('option', {value: l, selected: l === view.layer, text: l + (changedLayers.includes(l) ? '  *' : '')}));
+		bar.append(el('span', {text: 'Layer:'}), sel, el('span', {class: 'sub', style: 'margin:0', text: '* changed'}));
+	}
+	main.append(bar);
+	const canvas = el('div', {class: 'canvas'});
+	main.append(canvas);
+	main.append(el('div', {class: 'legend'}, el('span', {}, el('i', {style: 'border-top:2px dashed var(--before)'}), 'before'),
+		el('span', {}, el('i', {style: 'background:var(--after)'}), 'after'), el('span', {}, el('i', {style: 'background:var(--mark);height:6px;width:6px;border-radius:3px'}), 'changed nodes')));
+	if (ge) {
+		const st = h => h ? S.states[h] : null;
+		drawOutline(canvas, st(ge.before && ge.before[view.layer]), st(ge.after && ge.after[view.layer]), (ge.changed || {})[view.layer]);
+		if (ge.before === null) main.append(el('div', {class: 'note-warn', text: 'No earlier state is known for this glyph: only the result is shown.'}));
+		const ul = el('ul', {class: 'diff'});
+		for (const t of ge.text) ul.append(el('li', {text: t}));
+		if (!ge.text.length) ul.append(el('li', {text: 'no change'}));
+		main.append(ul);
+	} else {
+		main.append(el('div', {class: 'empty', text: 'This step changed no glyph.'}));
+	}
+
+	// - Decision and details
+	const grid = el('div', {class: 'grid2'});
+	const dcard = el('div', {class: 'card'}, el('h4', {text: 'Decision'}));
+	const d = decision(e.id);
+	const dec = el('div', {class: 'decision'});
+	for (const [key, label] of [['keep', 'Keep'], ['remove', 'Remove'], ['merge', 'Merge with next']]) {
+		dec.append(el('button', {class: (d === key ? 'on ' : '') + key, text: label, onclick: () => {
+			const x = edits.steps[String(e.id)] || {};
+			if (key === 'keep') delete x.decision; else x.decision = key;
+			edits.steps[String(e.id)] = x;
+			changed();
+		}}));
+	}
+	dcard.append(dec);
+	const disc = Object.entries(applied.discontinuity).filter(([id]) => Number(id) > e.id);
+	if (d === 'remove' && !suggestedRangeRemoved(e.id) && disc.length) {
+		dcard.append(el('div', {class: 'note-warn', text:
+			`This removal is not net zero: its effect stays in every later state (step ${disc[0][0]} is marked "discontinuity"). ` +
+			'If a later step repairs it, use "Merge with next" instead: mistake + repair become one step with the final effect.'}));
+	}
+	const g = groupOf(e.id);
+	if (g && g.length > 1) dcard.append(el('div', {class: 'sub', text: `Merged: steps ${g.join(' + ')} become one step.`}));
+	if (applied.discontinuity[String(e.id)]) dcard.append(el('div', {class: 'note-warn', text:
+		`Discontinuity: an earlier removed step left its effect in this step's starting state (${applied.discontinuity[String(e.id)].join(', ')}).`}));
+	const field = (label, key, multi) => {
+		const input = el(multi ? 'textarea' : 'input', {value: multi ? null : (ed[key] || ''), placeholder: label});
+		if (multi) input.value = ed[key] || '';
+		input.addEventListener('input', () => {
+			const x = edits.steps[String(e.id)] || {};
+			if (input.value.trim()) x[key] = input.value; else delete x[key];
+			edits.steps[String(e.id)] = x;
+			setStatus('Saving...'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 600);
+		});
+		return el('label', {class: 'field'}, el('span', {text: label}), input);
+	};
+	dcard.append(field('Rename (title in the export)', 'title', false));
+	dcard.append(field('Why (the reason for this step)', 'why', true));
+	const only = el('input', {type: 'checkbox', checked: !!ed.only_this_glyph, onchange: ev => {
+		const x = edits.steps[String(e.id)] || {};
+		if (ev.target.checked) x.only_this_glyph = true; else delete x.only_this_glyph;
+		edits.steps[String(e.id)] = x; changed();
+	}});
+	dcard.append(el('label', {}, only, ' Only this glyph (an exception, not a rule)'));
+	grid.append(dcard);
+
+	const icard = el('div', {class: 'card'}, el('h4', {text: 'Recorded'}));
+	icard.append(kv([
+		['source', e.source], ['arguments', e.args], ['panel', e.ui ? `${e.ui.panel || ''} / ${e.ui.control || ''}` : null],
+		['values', e.ui ? e.ui.values : null], ['history', e.history], ['restores', e.restores],
+		['nested', e.nested], ['messages', e.messages], ['selection', e.selection_before],
+		['error', e.error], ['truncated', e.truncated ? 'yes: only the active glyph was captured' : null],
+		['glyphs', e.glyph_names ? e.glyph_names.length + ' glyphs in scope' : null], ['time', `${fmtTime(e.t)} - ${fmtTime(e.t_end)}`],
+	]));
+	grid.append(icard);
+	main.append(grid);
+}
+function suggestedRangeRemoved(id) {
+	return S.suggestions.some(s => s.ids.includes(id) && s.ids.every(i => decision(i) === 'remove'));
+}
+
+function render() { renderGlyphs(); renderSteps(); renderDetail(); }
+
+// - Keys --------------------------------
+document.addEventListener('keydown', ev => {
+	if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+	if (!S) return;
+	const list = steps().filter(e => !filterGlyph || touches(e, filterGlyph)).map(e => e.id);
+	const i = list.indexOf(current);
+	if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') { current = list[Math.min(list.length - 1, i + 1)]; ev.preventDefault(); render(); }
+	if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') { current = list[Math.max(0, i - 1)]; ev.preventDefault(); render(); }
+});
+
+// - Export / close ----------------------
+function overlay(...kids) {
+	const o = document.getElementById('overlay');
+	const card = document.getElementById('overlay-card');
+	card.replaceChildren(...kids, el('div', {style: 'text-align:right;margin-top:8px'}, el('button', {text: 'Close', onclick: () => o.classList.remove('on')})));
+	o.classList.add('on');
+}
+document.getElementById('btn-export').addEventListener('click', async () => {
+	try {
+		clearTimeout(saveTimer); await save();
+		const r = await api('/api/export', {});
+		overlay(el('h4', {text: 'Exported'}), kv([['clean.json', r.clean], ['summary.md', r.summary_path]]), el('pre', {text: r.summary}));
+	} catch (err) { overlay(el('div', {class: 'note-warn', text: 'Export failed: ' + err.message})); }
+});
+document.getElementById('btn-close').addEventListener('click', async () => {
+	clearTimeout(saveTimer); await save();
+	try { await api('/api/close', {}); } catch (err) {}
+	document.body.replaceChildren(el('div', {class: 'empty', text: 'Review closed. Your decisions are in edits.json. You can close this tab.'}));
+});
+
+load().catch(err => { document.getElementById('detail').replaceChildren(el('div', {class: 'note-warn', text: 'Could not load the session: ' + err.message})); });
+</script>
+</body>
+</html>

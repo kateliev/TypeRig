@@ -631,7 +631,7 @@ class RecorderSession(object):
 		self.flush('menu')
 
 	# - Maintenance (watcher, every ~2 s) -
-	def maintain(self):
+	def maintain(self, scan=True):
 		self.expire_contexts()
 		self.tick_flush_held()
 		try:
@@ -641,6 +641,11 @@ class RecorderSession(object):
 			if self.update_tap.stale(): self.update_tap.install()
 		except Exception:
 			taps.report('re-wrap after reload')
+		if not scan: return
+		try:
+			self.action_tap.install(taps.action_classes())		# action modules imported later
+		except Exception:
+			taps.report('wrap new action classes')
 		try:
 			self.button_tap.scan(main_window(), self.exclude)
 		except Exception:

@@ -177,7 +177,7 @@ def _merge_group(group, edits):
 	titles, whys, only = [], [], False
 	for e in group:
 		_, ed = step_edit(edits, e['id'])
-		titles.append(ed.get('title') or e.get('title') or e.get('kind'))
+		titles.append(ed.get('title') or e.get('title') or ('manual edit' if e.get('kind') == 'manual' else e.get('kind')))
 		if ed.get('why'): whys.append(ed['why'])
 		only = only or bool(ed.get('only_this_glyph'))
 
@@ -285,7 +285,8 @@ def build_summary(clean):
 	controls = [n for n, g in clean['glyphs'].items() if g.get('control')]
 	lines.append('- Steps kept: {}; removed: {}{}'.format(len(clean['steps']), len(clean['removed']),
 					' (ids {})'.format(', '.join(str(i) for i in clean['removed'])) if clean['removed'] else ''))
-	lines.append('- Glyphs: {}'.format(', '.join(n for n in clean['glyphs']) or '-'))
+	names = list(clean['glyphs'])
+	lines.append('- Glyphs ({}): {}{}'.format(len(names), ', '.join(names[:20]) or '-', ' +{} more'.format(len(names) - 20) if len(names) > 20 else ''))
 	if controls: lines.append('- Control glyphs (check rules, do not derive them): {}'.format(', '.join(controls)))
 	for w in clean.get('warnings') or []:
 		lines.append('- Warning: {}'.format(w))
@@ -315,10 +316,13 @@ def build_summary(clean):
 		if len(s['ids']) > 1: flags.append('merged {}'.format('+'.join(str(i) for i in s['ids'])))
 		else: flags.append('id {}'.format(s['ids'][0]))
 		glyph_text = []
-		for g in s['glyphs'][:6]:
+		many = len(s['glyphs']) > 3
+		for g in s['glyphs'][:1 if many else 3]:
 			mark = ' (control)' if g.get('control') else ''
-			glyph_text.append('{}{}: {}'.format(g['name'], mark, rdiff.summary_line({'text': g['text']}) if g['text'] else 'no change'))
-		if len(s['glyphs']) > 6: glyph_text.append('+{} glyphs'.format(len(s['glyphs']) - 6))
+			glyph_text.append('{}{}: {}'.format(g['name'], mark, rdiff.summary_line({'text': g['text']}, 1 if many else 3) if g['text'] else 'no change'))
+		if many:
+			others = [g['name'] for g in s['glyphs'][1:]]
+			glyph_text.append('+{} glyphs ({}{})'.format(len(others), ', '.join(others[:4]), ', ...' if len(others) > 4 else ''))
 		line = head + ' -- ' + ' | '.join(glyph_text)
 		if s.get('why'): line += ' -- why: ' + s['why']
 		line += ' [{}]'.format('; '.join(flags))

@@ -78,6 +78,7 @@ def diff_layer(a, b):
 
 	moves = OrderedDict()		# (dx, dy) -> [[e, c, n]]
 	retyped, smooth_on, smooth_off, renamed = [], [], [], []
+	starts, reversed_ = [], []		# [[e, c, shift]], [[e, c]]
 
 	for ei, (xa, xb) in enumerate(zip(ea, eb)):
 		if xa.get('name') != xb.get('name'):
@@ -103,13 +104,13 @@ def diff_layer(a, b):
 			ta, tb = _xyt(na), _xyt(nb)
 			k = _rotation(ta, tb)
 			if k is not None:
-				out.append({'what': 'start', 'element': ei, 'contour': ci, 'shift': k})
+				starts.append([ei, ci, k])
 				na = na[k:] + na[:k]		# compare flags after the rotation
 			else:
 				rev = list(reversed(ta))
 				kr = 0 if rev == tb else _rotation(rev, tb)
 				if kr is not None:
-					out.append({'what': 'direction', 'element': ei, 'contour': ci})
+					reversed_.append([ei, ci])
 					continue
 
 			for ni, (pa_n, pb_n) in enumerate(zip(na, nb)):
@@ -122,6 +123,8 @@ def diff_layer(a, b):
 				name_b = pb_n[4] if len(pb_n) > 4 else None
 				if name_a != name_b: renamed.append([ei, ci, ni, name_a, name_b])
 
+	if starts: out.append({'what': 'start', 'contours': starts})
+	if reversed_: out.append({'what': 'direction', 'contours': reversed_})
 	for (dx, dy), nodes in sorted(moves.items(), key=lambda kv: -len(kv[1])):
 		out.append({'what': 'move', 'dx': dx, 'dy': dy, 'nodes': nodes})
 	if retyped: out.append({'what': 'type', 'nodes': retyped})
@@ -159,6 +162,10 @@ def _where(c):
 	if 'contour' in c: parts.append('c%d' % c['contour'])
 	return ' '.join(parts)
 
+def _list(items, limit=6):
+	if len(items) <= limit: return ', '.join(items)
+	return ', '.join(items[:limit]) + ' +{} more'.format(len(items) - limit)
+
 def describe(c):
 	'''One readable line for a structured change (without the layer).'''
 	w = c['what']
@@ -171,8 +178,11 @@ def describe(c):
 	if w == 'type': return '{} node type change{}'.format(len(c['nodes']), '' if len(c['nodes']) == 1 else 's')
 	if w == 'smooth': return '{} node{} {}'.format(len(c['nodes']), '' if len(c['nodes']) == 1 else 's', 'smooth' if c['to'] else 'not smooth')
 	if w == 'node_name': return '{} node name change{}'.format(len(c['nodes']), '' if len(c['nodes']) == 1 else 's')
-	if w == 'start': return 'start point {} moved by {}'.format(_where(c), c['shift'])
-	if w == 'direction': return 'direction {} reversed'.format(_where(c))
+	if w == 'start':
+		parts = ['e%d c%d %+d' % (e, k, sh) for e, k, sh in c['contours']]
+		return 'start point moved: ' + _list(parts)
+	if w == 'direction':
+		return 'direction reversed: ' + _list(['e%d c%d' % (e, k) for e, k in c['contours']])
 	if w == 'nodes': return '{}: nodes {} -> {}'.format(_where(c), c['from'], c['to'])
 	if w == 'contours': return '{}: contours {} -> {}'.format(_where(c), c['from'], c['to'])
 	if w == 'elements': return 'elements {} -> {}'.format(c['from'], c['to'])
