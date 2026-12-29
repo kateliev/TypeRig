@@ -11,6 +11,11 @@
 # every line; a state is always written before the event that
 # refers to it. A crash costs at most the last line: the reader
 # accepts a broken last line and a session without a stop time.
+#
+# Recordings hold real outlines, as confidential as the font.
+# Every session folder, and the <font>.recordings folder that holds
+# it, gets a .gitignore that ignores everything: a recording next
+# to a font inside a git repository is never committed by accident.
 # -----------------------------------------------------------
 # (C) Vassil Kateliev, 2026       (http://www.kateliev.com)
 # (C) Karandash Type Foundry      (http://www.karandash.eu)
@@ -37,6 +42,11 @@ SESSION_FILE = 'session.json'
 STATES_FILE = 'states.jsonl'
 EVENTS_FILE = 'events.jsonl'
 EDITS_FILE = 'edits.json'
+GITIGNORE_FILE = '.gitignore'
+RECORDINGS_SUFFIX = '.recordings'
+GITIGNORE_TEXT = ('# TypeRig Recorder: recordings contain real outlines - keep them out of git.\n'
+				  '# Delete this file only if you really want to version this folder.\n'
+				  '*\n')
 
 # - Helpers -----------------------------
 def _dumps(obj):
@@ -75,6 +85,14 @@ def read_jsonl(path):
 			warnings.append('{}: {} line {} ignored'.format(os.path.basename(path), 'broken last' if last else 'broken', i + 1))
 	return records, warnings
 
+def protect_folder(folder):
+	'''Write a .gitignore that ignores everything in folder (never replaces one).'''
+	path = os.path.join(folder, GITIGNORE_FILE)
+	if os.path.exists(path): return False
+	with io.open(path, 'w', encoding='utf-8', newline='\n') as fh:
+		fh.write(GITIGNORE_TEXT)
+	return True
+
 # - Writer ------------------------------
 class SessionWriter(object):
 	'''Appends states and events of one session. Not thread-safe; call
@@ -83,6 +101,9 @@ class SessionWriter(object):
 	def __init__(self, folder, meta):
 		self.folder = folder
 		if not os.path.isdir(folder): os.makedirs(folder)
+		protect_folder(folder)
+		parent = os.path.dirname(os.path.abspath(folder))
+		if parent.endswith(RECORDINGS_SUFFIX): protect_folder(parent)
 		self.meta = dict(meta)
 		self.meta.setdefault('format', model.FORMAT_VERSION)
 		self.meta.setdefault('start', model.now_iso())

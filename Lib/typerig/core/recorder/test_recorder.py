@@ -504,6 +504,35 @@ def test_review_server():
 	finally:
 		_cleanup(r.folder)
 
+# - Confidentiality ---------------------
+def test_recordings_ignored_by_git():
+	import subprocess
+	repo = tempfile.mkdtemp(prefix='trrec_repo_')
+	try:
+		root = os.path.join(repo, 'sources', 'MyFont.recordings')
+		r = Rec(os.path.join(root, '251229-120000-test'))
+		r.start({'n': [layer('Black')]})
+		r.step('manual', '', {'n': [layer('Black', dx=5)]})
+		r.stop()
+		clean.export(r.folder)
+		for folder in (root, r.folder):
+			with io.open(os.path.join(folder, store.GITIGNORE_FILE), encoding='utf-8') as fh:
+				assert fh.read().rstrip().endswith('*')
+		# an existing .gitignore is never replaced
+		assert store.protect_folder(root) is False
+		try:
+			subprocess.run(['git', 'init', '-q', repo], check=True, capture_output=True)
+		except (OSError, subprocess.CalledProcessError):
+			print('SKIP git check (git not available)')
+			return
+		with io.open(os.path.join(repo, 'sources', 'MyFont.vfc'), 'w') as fh: fh.write('font')
+		out = subprocess.run(['git', '-C', repo, 'status', '--porcelain', '--untracked-files=all'], check=True, capture_output=True, text=True).stdout
+		assert 'MyFont.vfc' in out and 'recordings' not in out, out
+		out = subprocess.run(['git', '-C', repo, 'add', '--dry-run', '-A'], check=True, capture_output=True, text=True).stdout
+		assert 'recordings' not in out, out
+	finally:
+		shutil.rmtree(repo, ignore_errors=True)
+
 # - Run ---------------------------------
 if __name__ == '__main__':
 	failures = 0
