@@ -15,6 +15,11 @@
 #    'anchors': [[name, x, y], ...],
 #    'guides': [[name, x, y, angle], ...]}
 #
+# Node types are FontLab's and TypeRig core's own (NOT the UFO
+# names): 'on' on-curve point, 'curve' cubic off-curve handle
+# (BCP), 'off' quadratic off-curve point. A cubic segment is
+# on, curve, curve, on. See CONVENTIONS, written into clean.json.
+#
 # Node coordinates are element-local; 'tx' is the element
 # transform (m11, m12, m21, m22, dx, dy). Node order carries the
 # start point and the direction.
@@ -45,6 +50,22 @@ __version__ = '1.0.0'
 FORMAT_VERSION = 1
 ROUND = 4
 GLYPH_KEY = '@glyph'
+
+# Written into clean.json so a reader (an analyst or an LLM) needs no other source.
+CONVENTIONS = {
+	'node': '[x, y, type, smooth (0|1), name (only when set)]',
+	'node_types': {
+		'on': 'on-curve point',
+		'curve': 'cubic off-curve handle (BCP); a cubic segment is on, curve, curve, on',
+		'off': 'quadratic (TrueType) off-curve point',
+	},
+	'node_types_note': 'FontLab / TypeRig names, not UFO: in UFO "curve" is an on-curve point; here it is a handle',
+	'coordinates': 'font units, element-local; element transform tx = [m11, m12, m21, m22, dx, dy]: x\' = m11*x + m21*y + dx, y\' = m12*x + m22*y + dy',
+	'order': 'node order is the contour order: the first node is the start point; order gives the direction',
+	'addresses': '[element, contour, node] indices into the layer state of the same step',
+	'layer_state': 'states[hash]: {name, flags, adv, advh, metrics, elements[{name, ref, tx, contours[{closed, nodes}]}], anchors[[name, x, y]], guides[[name, x, y, angle]]}',
+	'glyph_state': 'before / after: {layer key: hash, "@glyph": hash of {name, unicodes, mark, layers}}; duplicate layer names get " [2]"',
+}
 
 KINDS = ('start', 'action', 'button', 'script', 'command', 'manual', 'undo', 'redo', 'marker')
 CHANGE_KINDS = ('action', 'button', 'script', 'command', 'manual', 'undo', 'redo')

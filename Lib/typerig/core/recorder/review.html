@@ -280,25 +280,35 @@ function apply(tx, x, y) {
 	if (!tx) return [x, y];
 	return [tx[0] * x + tx[2] * y + tx[4], tx[1] * x + tx[3] * y + tx[5]];
 }
+// Node types (FontLab / TypeRig, not UFO): 'on' on-curve, 'curve' cubic handle, 'off' quadratic off-curve.
 function contourPath(nodes, tx, closed) {
 	const n = nodes.length;
 	if (!n) return '';
-	let start = nodes.findIndex(p => p[2] !== 'off');
+	let start = nodes.findIndex(p => p[2] === 'on');
 	if (start < 0) start = 0;
 	const P = i => apply(tx, nodes[i % n][0], nodes[i % n][1]);
-	let [x0, y0] = P(start);
+	const [x0, y0] = P(start);
 	let d = `M${x0} ${y0}`;
-	let offs = [];
-	const last = closed ? start + n : n;
+	let cubic = [], quad = [];
+	const last = closed ? start + n : n - 1;
 	for (let k = start + 1; k <= last; k++) {
-		if (!closed && k >= n) break;
-		const node = nodes[k % n];
-		const [x, y] = P(k);
-		if (node[2] === 'off') { offs.push([x, y]); continue; }
-		if (offs.length >= 2) d += `C${offs[0][0]} ${offs[0][1]} ${offs[offs.length - 1][0]} ${offs[offs.length - 1][1]} ${x} ${y}`;
-		else if (offs.length === 1) d += `Q${offs[0][0]} ${offs[0][1]} ${x} ${y}`;
+		const t = nodes[k % n][2];
+		const pt = P(k);
+		if (t === 'curve') { cubic.push(pt); continue; }
+		if (t === 'off') { quad.push(pt); continue; }
+		const [x, y] = pt;
+		if (cubic.length >= 2) d += `C${cubic[0][0]} ${cubic[0][1]} ${cubic[cubic.length - 1][0]} ${cubic[cubic.length - 1][1]} ${x} ${y}`;
+		else if (cubic.length === 1) d += `Q${cubic[0][0]} ${cubic[0][1]} ${x} ${y}`;
+		else if (quad.length) {
+			// TrueType: an on-curve point is implied halfway between two off-curve points
+			for (let i = 0; i < quad.length; i++) {
+				const q = quad[i];
+				const end = i + 1 < quad.length ? [(q[0] + quad[i + 1][0]) / 2, (q[1] + quad[i + 1][1]) / 2] : [x, y];
+				d += `Q${q[0]} ${q[1]} ${end[0]} ${end[1]}`;
+			}
+		}
 		else d += `L${x} ${y}`;
-		offs = [];
+		cubic = []; quad = [];
 	}
 	return closed ? d + 'Z' : d;
 }
@@ -335,7 +345,7 @@ function drawOutline(holder, before, after, changedNodes) {
 			const c = (e.contours || [])[ci]; if (!c) continue;
 			const p = c.nodes[ni]; if (!p) continue;
 			const [x, y] = apply(e.tx, p[0], p[1]);
-			g.append(svg('circle', {cx: x, cy: y, r: 4.5 * unit, fill: 'var(--mark)', 'fill-opacity': p[2] === 'off' ? .45 : .9}));
+			g.append(svg('circle', {cx: x, cy: y, r: 4.5 * unit, fill: 'var(--mark)', 'fill-opacity': p[2] === 'on' ? .9 : .45}));
 		}
 	}
 	s.append(g);

@@ -388,6 +388,7 @@ def test_export_content():
 		clean_path, summary_path = clean.export(r.folder)
 		with io.open(clean_path, encoding='utf-8') as fh: cl = json.load(fh)
 		assert cl['format'] == model.FORMAT_VERSION
+		assert cl['conventions']['node_types']['curve'].startswith('cubic off-curve handle')
 		assert [st['n'] for st in cl['steps']] == [1, 2]
 		g = cl['steps'][0]['glyphs'][0]
 		assert g['text'] == ['4 nodes, x -8, layer Black'], g['text']

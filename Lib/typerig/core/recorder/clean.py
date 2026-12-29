@@ -254,6 +254,7 @@ def build_clean(session, edits=None):
 
 	return {
 		'format': model.FORMAT_VERSION,
+		'conventions': model.CONVENTIONS,
 		'session': session.meta,
 		'source_events': len(session.events),
 		'glyphs': glyphs,
