@@ -10,6 +10,8 @@
 #   folder ...
 #
 # Lean and tall: never more than two buttons side by side.
+# Record opens a Save dialog: the name typed there becomes the
+# session folder (suggested: next to the font, in <font>.recordings).
 #
 # No list of steps, no per-step input, no pop-ups while
 # recording. Running the script again shows the same window and
@@ -41,6 +43,7 @@ from PythonQt import QtCore, QtGui
 import typerig
 from typerig.proxy.fl.recorder import session as rs
 from typerig.proxy.fl.recorder import state
+from typerig.core.recorder import store
 
 # - Init --------------------------------
 __version__ = '1.0.0'
@@ -136,17 +139,11 @@ class TRRecorderPanel(QtGui.QDialog):
 		if font is None:
 			self.lbl_warning.setText('Open a font first.')
 			return
-		root = rs.default_root(state.font_path(font))
-		if root is None:
-			root = QtGui.QFileDialog.getExistingDirectory(self, 'The font was never saved: folder for recordings')
-			if not root: return
-			root = str(root)
-		default = datetime.datetime.now().strftime('%Y-%m-%d %H-%M')
-		name = QtGui.QInputDialog.getText(self, APP_NAME, 'Session name:', QtGui.QLineEdit.Normal, default)
-		if name is None: return
-		name = str(name).strip() or default
+		folder = self.choose_folder(state.font_path(font))
+		if folder is None: return
+		name = os.path.basename(os.path.normpath(folder))
 		try:
-			s = rs.RecorderSession(rs.session_folder(root, name), name)
+			s = rs.RecorderSession(folder, name)
 			s.exclude = [self]
 			s.start()
 		except Exception as e:
@@ -154,7 +151,48 @@ class TRRecorderPanel(QtGui.QDialog):
 			raise
 		self.last_folder = s.folder
 		self.edt_command.hide()
+		self.lbl_warning.setText('')
 		self.refresh()
+
+	def choose_folder(self, font_path):
+		'''Save dialog for the new session: the chosen name becomes the session
+		folder. Suggested: <font folder>/<font>.recordings/<date-time>-recording
+		(a saved font), else the home folder. Returns the folder or None.'''
+		stamp = datetime.datetime.now().strftime('%y%m%d-%H%M%S') + '-recording'
+		root = rs.default_root(font_path)
+		created_root = False
+		if root is not None:
+			if not os.path.isdir(root):
+				os.makedirs(root)
+				created_root = True
+			store.protect_folder(root)		# .gitignore before anything else lands there
+		start = root or os.path.expanduser('~')
+		try:
+			while True:
+				chosen = self.ask_folder(os.path.normpath(os.path.join(start, stamp)))
+				if not chosen: return None
+				chosen = os.path.abspath(chosen)
+				if os.path.isfile(chosen):
+					self.lbl_warning.setText('A file with that name exists: choose another name.')
+				elif os.path.isdir(chosen) and os.path.exists(os.path.join(chosen, store.EVENTS_FILE)):
+					self.lbl_warning.setText('That folder already holds a recording: choose another name.')
+				else:
+					return chosen
+				start = os.path.dirname(chosen)
+		finally:
+			if created_root and os.listdir(root) in ([], [store.GITIGNORE_FILE]):
+				# cancelled or saved elsewhere: leave no empty recordings folder behind
+				try:
+					if os.path.exists(os.path.join(root, store.GITIGNORE_FILE)): os.remove(os.path.join(root, store.GITIGNORE_FILE))
+					os.rmdir(root)
+				except OSError:
+					pass
+
+	def ask_folder(self, suggested):
+		'''The Save dialog itself (separate, so tests can stand in for it).'''
+		result = QtGui.QFileDialog.getSaveFileName(self, 'Save the recording as (a folder of that name is created)', suggested, 'Recording folder (*)')
+		if isinstance(result, (tuple, list)): result = result[0] if result else ''
+		return str(result or '').strip() or None
 
 	def stop(self):
 		s = rs.current_session()
