@@ -3,10 +3,11 @@
 # FontLab glyph -> recorder model state (core.recorder.model).
 #
 # Reads flGlyph / flLayer directly: one pass, plain values, no
-# proxy objects per node (trGlyph.eject() builds core objects
-# through proxies and lacks transforms, closed flags, metrics
-# expressions and layer flags; measured slower, see the Stage 0
-# report). Read only: nothing here changes the font.
+# proxy objects per node. trGlyph.eject() gives the same geometry
+# as core objects but measured about 45x slower in FontLab 9
+# (1,547 nodes x 7 layers: 1.8 s against 37 ms), too slow for a
+# read at every flush; it also has no layer flags and no metrics
+# expressions. Read only: nothing here changes the font.
 #
 # Also: the cheap change signature of a glyph (all layers) for
 # the settle timer, and the node selection of the active layer.
