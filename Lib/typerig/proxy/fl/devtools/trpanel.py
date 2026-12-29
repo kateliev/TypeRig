@@ -32,16 +32,15 @@ from PythonQt import QtGui
 
 import typerig
 from typerig.proxy.fl.devtools.app import STATE, qv, app, pump, wait
+from typerig.proxy.fl.gui.introspect import CONTROL_KINDS as _KINDS, INPUT_KINDS as _INPUT_KINDS
+from typerig.proxy.fl.gui.introspect import control_kind as _kind, control_value as _value
+from typerig.proxy.fl.gui.introspect import is_inner_edit as _is_inner_edit, controls as _controls
 
 # - Init --------------------------------
 __version__ = '0.1.0'
 
 PANEL_TITLE = 'TypeRig Panel'
 _NOT_OPEN = 'TypeRig Panel is not open; call devtools.panel_open()'
-
-_KINDS = ('QPushButton', 'QToolButton', 'QCheckBox', 'QRadioButton', 'QComboBox',
-		  'QDoubleSpinBox', 'QSpinBox', 'QLineEdit', 'QSlider')
-_INPUT_KINDS = ('ComboBox', 'SpinBox', 'DoubleSpinBox', 'Slider', 'LineEdit')
 
 # - Locate and open ---------------------
 def panel_script():
@@ -116,44 +115,6 @@ def tab(name=None):
 	return t.widget(i)
 
 # - Controls ----------------------------
-def _kind(w):
-	for k in _KINDS:
-		cls = getattr(QtGui, k, None)
-		if cls is not None and isinstance(w, cls): return k[1:]
-	return None
-
-def _value(w, kind):
-	try:
-		if kind in ('CheckBox', 'RadioButton'): return bool(w.isChecked())
-		if kind in ('PushButton', 'ToolButton'): return bool(w.isChecked()) if w.isCheckable() else None
-		if kind == 'ComboBox': return str(qv(w, 'currentText'))
-		if kind in ('SpinBox', 'DoubleSpinBox', 'Slider'): return qv(w, 'value')
-		if kind == 'LineEdit': return str(qv(w, 'text'))
-	except Exception:
-		return '?'
-
-def _is_inner_edit(w):
-	'''Line edits that belong to a spin box or combo box.'''
-	if str(qv(w, 'objectName')) == 'qt_spinbox_lineedit': return True
-	par = w.parentWidget()
-	return par is not None and _kind(par) == 'ComboBox'
-
-def _controls(root):
-	out = []
-	for w in root.findChildren(QtGui.QWidget):
-		k = _kind(w)
-		if k is None: continue
-		if k == 'LineEdit' and _is_inner_edit(w): continue
-		try:
-			if not w.isVisibleTo(root): continue
-		except Exception:
-			pass
-		text = '' if k in _INPUT_KINDS else str(qv(w, 'text'))
-		out.append({'i': len(out), 'kind': k, 'text': text, 'tip': str(qv(w, 'toolTip')),
-					'name': str(qv(w, 'objectName')), 'value': _value(w, k),
-					'enabled': bool(qv(w, 'enabled')), 'w': w})
-	return out
-
 def controls(tab_name=None, kinds=None):
 	'''Table of the visible controls of a tab: index, kind, text | tooltip,
 	value, enabled. kinds: e.g. ['CheckBox', 'DoubleSpinBox'].'''

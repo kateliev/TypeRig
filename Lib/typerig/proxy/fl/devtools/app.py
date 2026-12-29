@@ -21,6 +21,8 @@ import time
 import fontlab as fl6
 from PythonQt import QtGui
 
+from typerig.proxy.fl.gui.introspect import qv, app, top_level, history
+
 # - Init --------------------------------
 __version__ = '0.1.0'
 
@@ -32,15 +34,6 @@ if STATE is None:
 	sys._typerig_devtools = STATE
 
 # - Qt basics ---------------------------
-def qv(obj, name):
-	'''Property-or-method access: PythonQt exposes Qt properties as
-	attributes (widget.visible) and plain methods as callables.'''
-	value = getattr(obj, name)
-	return value() if callable(value) else value
-
-def app():
-	return QtGui.QApplication.instance()
-
 def pump(n=1):
 	'''Process pending Qt events n times.'''
 	for _ in range(n):
@@ -63,13 +56,6 @@ def main_window():
 		pass
 	tops = [w for w in app().topLevelWidgets() if qv(w, 'visible')]
 	return max(tops, key=lambda w: qv(w, 'width') * qv(w, 'height'))
-
-def top_level(title):
-	'''Top-level widget whose window title equals title, or None.'''
-	for w in app().topLevelWidgets():
-		if str(qv(w, 'windowTitle')) == title:
-			return w
-	return None
 
 # - Actions (FontLab menu commands) -----
 def _clean(text):
@@ -102,19 +88,3 @@ def undo(n=1):
 
 def redo(n=1):
 	for _ in range(n): action('actionRedo')
-
-def history(last=12):
-	'''FontLab History panel: ([(row, text)], current row).
-	Undo moves the current row up; rows below it are the redo stack.
-	An undo that moves the row but leaves the data changed means the
-	tool did not record its change for Undo: compare snapshots, do not
-	trust the row alone.'''
-	w = top_level('History')
-	if w is None: return [], -1
-	for v in w.findChildren(QtGui.QAbstractItemView):
-		m = v.model()
-		if m is None: continue
-		n = m.rowCount()
-		rows = [(r, str(m.data(m.index(r, 0))).replace('\t', ' ')) for r in range(max(0, n - last), n)]
-		return rows, v.currentIndex().row()
-	return [], -1
