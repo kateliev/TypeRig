@@ -196,7 +196,8 @@ class TRAutoMetrics(QtGui.QVBoxLayout):
 		for key, data in table_rawList:
 			new_entry[key] = OrderedDict(data)
 
-		if not delete: new_entry[len(table_rawList)] = self.empty_preset(len(table_rawList)).items()[0][1]
+		if not delete:
+			new_entry.update(self.empty_preset(len(table_rawList)))
 		self.tab_presets.setTable(new_entry, sortData=(False, False))
 
 	def preset_load(self):
