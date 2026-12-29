@@ -7,9 +7,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only">
 <title>TypeRig Recorder - review</title>
 <style>
-/* Material Design 3: baseline colour scheme (light / dark), type scale, shape and state layers.
+/* Material Design 3: baseline light colour scheme (light only, by choice), type scale, shape and state layers.
    Roboto is used when installed; no web fonts are loaded (the page makes no external requests). */
 :root {
 	--md-primary: #6750A4; --md-on-primary: #FFFFFF; --md-primary-container: #EADDFF; --md-on-primary-container: #21005D;
@@ -25,19 +26,6 @@
 	--font: Roboto, "Segoe UI", system-ui, -apple-system, sans-serif;
 	--mono: "Roboto Mono", ui-monospace, Consolas, monospace;
 	color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-	:root {
-		--md-primary: #D0BCFF; --md-on-primary: #381E72; --md-primary-container: #4F378B; --md-on-primary-container: #EADDFF;
-		--md-secondary: #CCC2DC; --md-secondary-container: #4A4458; --md-on-secondary-container: #E8DEF8;
-		--md-tertiary: #EFB8C8; --md-tertiary-container: #633B48; --md-on-tertiary-container: #FFD8E4;
-		--md-error: #F2B8B5; --md-error-container: #8C1D18; --md-on-error-container: #F9DEDC;
-		--md-surface: #141218; --md-on-surface: #E6E0E9; --md-on-surface-variant: #CAC4D0;
-		--md-surface-lowest: #0F0D13; --md-surface-low: #1D1B20; --md-surface-container: #211F26; --md-surface-high: #2B2930; --md-surface-highest: #36343B;
-		--md-outline: #938F99; --md-outline-variant: #49454F;
-		--md-success-container: #1E4620; --md-on-success-container: #C8E6C9;
-		color-scheme: dark;
-	}
 }
 * { box-sizing: border-box; }
 body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--md-surface); color: var(--md-on-surface);
