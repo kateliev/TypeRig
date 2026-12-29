@@ -1,7 +1,7 @@
 # MODULE: TypeRig / Core / Recorder / Command line
 # -----------------------------------------------------------
 #   python -m typerig.core.recorder review <session folder> [--no-browser]
-#   python -m typerig.core.recorder export <session folder>
+#   python -m typerig.core.recorder export <session folder> [--no-core]
 #   python -m typerig.core.recorder check  <session folder>
 # -----------------------------------------------------------
 # (C) Vassil Kateliev, 2026       (http://www.kateliev.com)
@@ -38,9 +38,9 @@ def cmd_check(folder):
 		print('Suggest removal: steps {} ({})'.format(', '.join(str(i) for i in s['ids']), s['reason']))
 	return 1 if violations else 0
 
-def cmd_export(folder):
+def cmd_export(folder, core_xml=True):
 	from typerig.core.recorder import clean
-	for path in clean.export(folder):
+	for path in clean.export(folder, core_xml=core_xml):
 		print(path)
 	return 0
 
@@ -55,13 +55,14 @@ def main(argv=None):
 	parser.add_argument('folder', help='session folder')
 	parser.add_argument('--no-browser', action='store_true', help='review: print the address only')
 	parser.add_argument('--port', type=int, default=0, help='review: port (default: random)')
+	parser.add_argument('--no-core', action='store_true', help='export: skip the TypeRig core XML files')
 	args = parser.parse_args(argv)
 
 	folder = os.path.abspath(args.folder)
 	if not os.path.isdir(folder):
 		parser.error('not a folder: {}'.format(folder))
 	if args.command == 'check': return cmd_check(folder)
-	if args.command == 'export': return cmd_export(folder)
+	if args.command == 'export': return cmd_export(folder, not args.no_core)
 	return cmd_review(folder, not args.no_browser, args.port)
 
 if __name__ == '__main__':

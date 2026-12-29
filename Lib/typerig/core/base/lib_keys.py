@@ -40,3 +40,11 @@ NODE_MONOLINE_LIB_KEY    = 'com.typerig.panel.node.tool.monoline'
 # Per-master keyboard nudge steps {master name: [x, y]}: TR Toolbar
 # (Glyphs) keyboard observer, arrow keys move selected nodes by these.
 NODE_KEY_STEPS_LIB_KEY   = 'com.typerig.toolbar.node.keysteps'
+
+# TypeRig Recorder export (core/recorder/coreio.py): FontLab data that has no
+# core attribute. Layer: flags ['master', 'mask', 'service', 'wireframe'] and
+# metrics expressions {'left', 'right', 'width'}; shape: the FontLab element
+# {'name': flShape.name, 'ref': shape data name}.
+RECORDER_LAYER_FLAGS_LIB_KEY   = 'com.typerig.recorder.layer.flags'
+RECORDER_LAYER_METRICS_LIB_KEY = 'com.typerig.recorder.layer.metrics'
+RECORDER_ELEMENT_LIB_KEY       = 'com.typerig.recorder.element'

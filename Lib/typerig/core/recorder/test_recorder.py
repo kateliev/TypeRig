@@ -92,6 +92,7 @@ def _cleanup(folder):
 def _file_hashes(folder):
 	out = {}
 	for name in sorted(os.listdir(folder)):
+		if os.path.isdir(os.path.join(folder, name)): continue
 		with open(os.path.join(folder, name), 'rb') as fh:
 			out[name] = hashlib.sha1(fh.read()).hexdigest()
 	return out
@@ -366,6 +367,7 @@ def test_edits_never_change_original_files():
 		for name in (store.SESSION_FILE, store.STATES_FILE, store.EVENTS_FILE):
 			assert before[name] == after[name], name
 		assert set(after) - set(before) == {store.EDITS_FILE, clean.CLEAN_FILE, clean.SUMMARY_FILE}
+		assert os.path.isdir(os.path.join(r.folder, 'core'))
 		# decisions can be taken back: an empty edits file gives every step again
 		store.save_edits(r.folder, {'steps': {}, 'glyphs': {}})
 		cl = clean.build_clean(store.load_session(r.folder))
@@ -400,6 +402,57 @@ def test_export_content():
 		assert '1. [action] contour_bool (operation="subtract")' in md
 		assert 'why: fix the join' in md and '-- marker: first stem' in md
 		assert 'Control glyphs' in md
+	finally:
+		_cleanup(r.folder)
+
+# - Core XML ----------------------------
+def test_core_xml_round_trip():
+	from typerig.core.recorder import coreio
+	from typerig.core.objects.glyph import Glyph
+	from typerig.core.base.lib_keys import RECORDER_LAYER_FLAGS_LIB_KEY, RECORDER_LAYER_METRICS_LIB_KEY, RECORDER_ELEMENT_LIB_KEY
+	nodes = [model.make_node(0, 0, 'on', True, 'start'), model.make_node(20, 50, 'curve'), model.make_node(80, 50, 'curve'),
+			 model.make_node(100, 0, 'on'), model.make_node(50, -30, 'off')]
+	outline = model.make_element([model.make_contour(nodes, True)], name='stem', ref='stem data', tx=[1, 0, 0.2, 1, 10, -5])
+	comp = model.make_element([], name='', ref='glyph:acute', tx=[1, 0, 0, 1, 120, 600])
+	black = model.make_layer('Black', ['master'], 560, None, {'left': '=n', 'right': ''}, [outline, comp], [['top', 280, 700]], [['g', 0, 500, 0]])
+	mask = model.make_layer('mask.Black', ['mask', 'service'], 560, 900, {}, [], [], [])
+	smap, objs = model.glyph_state(model.make_glyph('n', [110], 241, ['Black', 'mask.Black']), {'Black': black, 'mask.Black': mask})
+
+	g = Glyph.from_XML(coreio.glyph_xml(objs, smap))
+	assert g.name == 'n' and list(g.unicodes) == [110] and g.mark
+	assert [l.name for l in g.layers] == ['Black', 'mask.Black']
+	lb = g.layers[0]
+	assert lb.advance_width == 560
+	assert lb.lib[RECORDER_LAYER_FLAGS_LIB_KEY] == ['master'] and lb.lib[RECORDER_LAYER_METRICS_LIB_KEY] == {'left': '=n'}
+	s0, s1 = lb.shapes
+	assert s0.name == 'stem data' and s0.lib[RECORDER_ELEMENT_LIB_KEY] == {'name': 'stem', 'ref': 'stem data'}
+	assert [(n.x, n.y, n.type, bool(n.smooth)) for n in s0.contours[0].nodes] == [(0, 0, 'on', True), (20, 50, 'curve', False), (80, 50, 'curve', False), (100, 0, 'on', False), (50, -30, 'off', False)]
+	assert s0.contours[0].nodes[0].name == 'start' and s0.contours[0].closed
+	assert s1.component == 'acute' and s1.transform.applyTransformation(0, 0) == (120.0, 600.0)
+	assert s0.transform.applyTransformation(0, 10) == (12.0, 5.0)
+	assert [(a.name, a.x, a.y) for a in lb.anchors] == [('top', 280, 700)]
+	assert g.layers[1].advance_height == 900
+
+def test_export_writes_core_xml():
+	from typerig.core.objects.glyph import Glyph
+	r = Rec()
+	try:
+		r.start({'n': [layer('Black')]})
+		a = r.step('action', 'a', {'n': [layer('Black', dx=10)]})
+		b = r.step('action', 'b', {'n': [layer('Black', dx=20)]})
+		r.stop()
+		clean_path, _ = clean.export(r.folder)
+		with io.open(clean_path, encoding='utf-8') as fh: cl = json.load(fh)
+		g1, g2 = cl['steps'][0]['glyphs'][0], cl['steps'][1]['glyphs'][0]
+		assert g1['core_after'] == g2['core_before']		# one file per distinct state
+		assert cl['core']['files'] == 3 and len(os.listdir(os.path.join(r.folder, 'core'))) == 3
+		with io.open(os.path.join(r.folder, g2['core_after']), encoding='utf-8') as fh:
+			glyph = Glyph.from_XML(fh.read())		# exactly the load hint written into clean.json
+		assert [n.x for n in glyph.layers[0].shapes[0].contours[0].nodes] == [20, 120, 120, 20]
+		# a re-export after a removal leaves no stale files
+		store.save_edits(r.folder, {'steps': {str(a): {'decision': 'remove'}}})
+		clean.export(r.folder)
+		assert len(os.listdir(os.path.join(r.folder, 'core'))) == 2
 	finally:
 		_cleanup(r.folder)
 

@@ -289,6 +289,8 @@ def build_summary(clean):
 	names = list(clean['glyphs'])
 	lines.append('- Glyphs ({}): {}{}'.format(len(names), ', '.join(names[:20]) or '-', ' +{} more'.format(len(names) - 20) if len(names) > 20 else ''))
 	if controls: lines.append('- Control glyphs (check rules, do not derive them): {}'.format(', '.join(controls)))
+	if clean.get('core'):
+		lines.append('- Core XML: {} file(s) in {}/ (core_before / core_after of each step in clean.json)'.format(clean['core']['files'], clean['core']['folder']))
 	for w in clean.get('warnings') or []:
 		lines.append('- Warning: {}'.format(w))
 	lines.append('')
@@ -332,10 +334,42 @@ def build_summary(clean):
 	lines.append('')
 	return '\n'.join(lines)
 
-def export(folder):
-	'''Write clean.json and summary.md into the session folder. Returns their paths.'''
+def add_core_xml(folder, clean):
+	'''Write every glyph state the kept steps use as TypeRig core XML
+	(core/<glyph>.<hash>.xml) and reference it from the steps as
+	core_before / core_after (None when a state is unknown or incomplete).'''
+	from typerig.core.recorder import coreio
+	states = clean['states']
+	smaps = []
+	for st in clean['steps']:
+		for g in st['glyphs']:
+			for key in ('before', 'after'):
+				smap = g.get(key)
+				if smap and all(h in states for h in smap.values()): smaps.append((g['name'], smap))
+	paths = coreio.write_states(folder, states, smaps)
+	missing = 0
+	for st in clean['steps']:
+		for g in st['glyphs']:
+			for key in ('before', 'after'):
+				smap = g.get(key)
+				g['core_' + key] = paths.get(model.canonical(smap)) if smap else None
+				if smap and g['core_' + key] is None: missing += 1
+	clean['core'] = {
+		'format': 'TypeRig core Glyph XML (typerig.core.objects.glyph.Glyph), one file per distinct glyph state',
+		'folder': coreio.CORE_FOLDER,
+		'files': len(paths),
+		'load': coreio.LOAD_HINT,
+		'lib_keys': 'FontLab data without a core attribute: see typerig/core/base/lib_keys.py (RECORDER_*)',
+	}
+	if missing: clean['warnings'].append('{} glyph state(s) could not be written as core XML (states missing)'.format(missing))
+	return clean
+
+def export(folder, core_xml=True):
+	'''Write clean.json, summary.md and (core_xml) the core XML of every used
+	glyph state into the session folder. Returns the paths of clean.json and summary.md.'''
 	session = store.load_session(folder)
 	clean = build_clean(session)
+	if core_xml: add_core_xml(folder, clean)
 	clean_path = os.path.join(folder, CLEAN_FILE)
 	store.write_json_atomic(clean_path, clean)
 	summary_path = os.path.join(folder, SUMMARY_FILE)
