@@ -110,11 +110,12 @@ def fl_layers(glyph):
 	return list(zip(model.layer_keys([l.name for l in layers]), layers))
 
 def _unicodes(glyph):
-	for attr in ('unicodes',):
-		v = qv(glyph, attr)
-		if v: return [int(u) for u in v]
-	u = qv(glyph, 'unicode')
-	return [int(u)] if u else []
+	'''Unicodes live on the FontGate glyph; flGlyph has none (FontLab 9).'''
+	try:
+		fg = glyph.fgPackage[glyph.name]
+		return [int(u) for u in (fg.unicodes or [])]
+	except Exception:
+		return []
 
 def read_glyph(glyph):
 	'''flGlyph -> (state map, {hash: state}).'''
